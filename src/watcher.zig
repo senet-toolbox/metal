@@ -37,6 +37,11 @@ pub const Config = struct {
     /// installed into `zig-out/bin`, the same way. A backend's server is
     /// that executable, so `metal reverb run` needs no configuration.
     run_installed_exe: bool = false,
+    /// Where `run_installed_exe` looks.
+    installed_exe_dir: []const u8 = "zig-out/bin",
+    /// The app is a Mac window and not a server. It stays open until the next
+    /// build has succeeded, and reopens behind the editor.
+    mac_window: bool = false,
     /// Build once before watching. Off when the caller has just built, as
     /// `metal vapor run` does before starting its server.
     initial_build: bool = true,
@@ -64,6 +69,8 @@ const WatchContext = struct {
     config: Config,
     last_mod_times: std.StringHashMap(i128),
     child_process: ?std.process.Child = null,
+    /// Whether the app was started before, so a window opens in front once.
+    started_before: bool = false,
     is_first_build: bool = true,
     /// `findInstalledExe` explains a miss once, not after every rebuild.
     warned_about_exe: bool = false,
@@ -113,7 +120,19 @@ const WatchContext = struct {
         if (self.child_process) |*child| {
             child.kill(self.io);
             self.child_process = null;
-            proc_state.child_pid.store(0, .release);
+            proc_state.app_pid.store(0, .release);
+        }
+    }
+
+    /// Starts the app `zig build` made, if metal is to run one.
+    fn startApp(self: *WatchContext) void {
+        if (self.config.run_after_build) |run_argv| {
+            self.spawnServer(run_argv);
+        } else if (self.config.run_installed_exe) {
+            if (self.findInstalledExe()) |exe_path| {
+                defer self.allocator.free(exe_path);
+                self.spawnServer(&.{exe_path});
+            }
         }
     }
 
@@ -143,7 +162,9 @@ const WatchContext = struct {
     }
 
     fn buildAndRun(self: *WatchContext) !void {
-        try self.killCurrentProcess();
+        // A window can stay open until there is a new one; a server has to
+        // give up its port.
+        if (!self.config.mac_window) try self.killCurrentProcess();
 
         // Notify WebSocket clients that we're reloading
         // try reloading();
@@ -196,17 +217,11 @@ const WatchContext = struct {
                     display.success("Hot reload complete!");
                     self.sendWebSocketText("refresh");
 
-                    // For backend frameworks: spawn the server process
+                    // For backend frameworks and Mac apps: start the app
                     // after a successful build (don't wait — it runs until
-                    // killed on next rebuild).
-                    if (self.config.run_after_build) |run_argv| {
-                        self.spawnServer(run_argv);
-                    } else if (self.config.run_installed_exe) {
-                        if (self.findInstalledExe()) |exe_path| {
-                            defer self.allocator.free(exe_path);
-                            self.spawnServer(&.{exe_path});
-                        }
-                    }
+                    // killed for the next one).
+                    try self.killCurrentProcess();
+                    self.startApp();
                 } else {
                     // On failure, we might want to show the error
                     // Read stderr to get the actual error message
@@ -377,10 +392,23 @@ const WatchContext = struct {
     /// Starts the app's own server. A failure is reported and the watcher
     /// carries on, so the next save can fix whatever stopped it.
     fn spawnServer(self: *WatchContext, argv: []const []const u8) void {
+        // A window that reopens after a save must not take the keyboard from
+        // the editor; vapor's `run` reads this.
+        var environ_map: ?std.process.Environ.Map = null;
+        defer if (environ_map) |*map| map.deinit();
+        if (self.config.mac_window and self.started_before) {
+            if (self.config.process_environ.createMap(self.allocator)) |map| {
+                environ_map = map;
+                environ_map.?.put("VAPOR_BACKGROUND", "1") catch {};
+            } else |_| {}
+        }
+        self.started_before = true;
+
         // stdin stays with metal: the keyboard shortcuts read it.
         const child = std.process.spawn(self.io, .{
             .argv = argv,
             .stdin = .ignore,
+            .environ_map = if (environ_map) |*map| map else null,
         }) catch |err| {
             std.debug.print("{s}Could not start {s}: {s}{s}\n", .{
                 ui.Ansi.bright_red,
@@ -390,18 +418,18 @@ const WatchContext = struct {
             });
             return;
         };
-        proc_state.child_pid.store(child.id.?, .release);
+        proc_state.app_pid.store(child.id.?, .release);
         self.child_process = child;
         std.debug.print("{s}Started {s}{s}\n", .{ ui.Ansi.dim, argv[0], ui.Ansi.reset });
     }
 
-    /// The path of the one executable in `zig-out/bin`, owned by the caller.
+    /// The path of the one executable in `installed_exe_dir`, owned by the caller.
     /// Null, said once, when there is none or more than one: metal cannot
     /// tell which is the server then, and metal.zon's `.run_command` can.
     fn findInstalledExe(self: *WatchContext) ?[]u8 {
-        const bin_dir = "zig-out/bin";
+        const bin_dir = self.config.installed_exe_dir;
         var dir = std.Io.Dir.cwd().openDir(self.io, bin_dir, .{ .iterate = true }) catch {
-            self.warnNoExe("zig build installed nothing into zig-out/bin");
+            self.warnNoExe("zig build installed nothing into");
             return null;
         };
         defer dir.close(self.io);
@@ -412,12 +440,12 @@ const WatchContext = struct {
             if (entry.kind != .file or !isExecutable(self.io, dir, entry.name)) continue;
             if (found) |first| {
                 self.allocator.free(first);
-                self.warnNoExe("zig-out/bin holds more than one executable");
+                self.warnNoExe("there is more than one executable in");
                 return null;
             }
             found = std.fs.path.join(self.allocator, &.{ bin_dir, entry.name }) catch return null;
         }
-        if (found == null) self.warnNoExe("zig build installed no executable into zig-out/bin");
+        if (found == null) self.warnNoExe("zig build installed no executable into");
         return found;
     }
 
@@ -425,14 +453,19 @@ const WatchContext = struct {
         if (self.warned_about_exe) return;
         self.warned_about_exe = true;
         std.debug.print(
-            "{s}Not starting a server: {s}.{s}\n" ++
-                "{s}Name it in metal.zon: .run_command = .{{ \"zig-out/bin/<name>\" }}{s}\n",
-            .{ ui.Ansi.bright_yellow, reason, ui.Ansi.reset, ui.Ansi.dim, ui.Ansi.reset },
+            "{s}Not starting the app: {s} {s}.{s}\n",
+            .{ ui.Ansi.bright_yellow, reason, self.config.installed_exe_dir, ui.Ansi.reset },
+        );
+        if (self.config.mac_window) return;
+        std.debug.print(
+            "{s}Name it in metal.zon: .run_command = .{{ \"zig-out/bin/<name>\" }}{s}\n",
+            .{ ui.Ansi.dim, ui.Ansi.reset },
         );
     }
 
     /// The box claims a server, so it shows only when one is running.
     fn printReady(self: *WatchContext) void {
+        if (self.config.mac_window) return;
         const serving = self.child_process != null or
             self.config.start_websocket_server or
             self.config.notify_websocket != null;
@@ -440,6 +473,14 @@ const WatchContext = struct {
     }
 
     fn openAppUrl(self: *WatchContext) !void {
+        // Opens the window again, in front, e.g. after it was closed.
+        if (self.config.mac_window) {
+            try self.killCurrentProcess();
+            self.started_before = false;
+            self.startApp();
+            return;
+        }
+
         const url = try std.fmt.allocPrint(self.allocator, "http://{s}:{d}", .{
             self.config.app_host,
             self.config.app_port,
@@ -506,7 +547,7 @@ fn consumeInput(state: *InputState) RequestedInput {
 fn printShortcutsHelp() void {
     std.debug.print("\n  {s}Shortcuts:{s}\n", .{ ui.Ansi.bright_cyan, ui.Ansi.reset });
     std.debug.print("    {s}r{s}  rebuild now\n", .{ ui.Ansi.bright_yellow, ui.Ansi.reset });
-    std.debug.print("    {s}o{s}  open app in browser\n", .{ ui.Ansi.bright_yellow, ui.Ansi.reset });
+    std.debug.print("    {s}o{s}  open the app\n", .{ ui.Ansi.bright_yellow, ui.Ansi.reset });
     std.debug.print("    {s}c{s}  clear screen\n", .{ ui.Ansi.bright_yellow, ui.Ansi.reset });
     std.debug.print("    {s}?{s}  this help\n", .{ ui.Ansi.bright_yellow, ui.Ansi.reset });
     std.debug.print("    {s}q{s}  quit\n\n", .{ ui.Ansi.bright_yellow, ui.Ansi.reset });

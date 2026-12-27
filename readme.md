@@ -108,6 +108,7 @@ per type (`page` → `src/routes/`, components → `src/components/`) unless
 | `-g, --generate` | run the static generator |
 | `-s, --static` | serve the prerendered `release/` output |
 | `--ssg` | static site generation |
+| `--mac` | vapor: the Mac app instead of the site (see below) |
 
 `gen`:
 
@@ -121,6 +122,19 @@ per type (`page` → `src/routes/`, components → `src/components/`) unless
 
 An explicit `--port` that is already in use is an error. A default port that is
 in use falls back to the next free port and says so.
+
+### Mac apps
+
+Experimental. `metal vapor run --mac` shows the same app in a Mac window, with
+AppKit views and no browser. On each change it rebuilds, and swaps the window
+once the build has succeeded; the app starts over, so what you typed into it
+is gone. `metal vapor build --mac` only builds, into `zig-out/macos`, and
+`metal vapor release --mac` does so optimized. It makes a plain executable,
+not a signed `.app` yet.
+
+It needs a vapor with `addMacApp`, called in the app's `build.zig`; new apps
+have that. "Running in a Mac window" in vapor's README has the lines to add to
+an older app, and what does not work natively yet.
 
 ### Backends
 

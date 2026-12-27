@@ -1,4 +1,5 @@
 const std = @import("std");
+const vapor_build = @import("vapor");
 
 fn generateHtml(b: *std.Build, static: bool, atomic: bool) *std.Build.Step {
     const target = b.graph.host;
@@ -69,6 +70,24 @@ pub fn build(b: *std.Build) void {
     const static = b.option(bool, "static", "Statically link the wasm module") orelse false;
     const atomic = b.option(bool, "atomic", "Atomically link the wasm module") orelse false;
     const optimize = b.standardOptimizeOption(.{});
+
+    // ---------------------
+    //  Mac app
+    // ---------------------
+    // `zig build macos` builds this same app as a Mac program, and
+    // `metal vapor run --mac` runs it in a window.
+    if (@hasDecl(vapor_build, "addMacApp")) {
+        _ = vapor_build.addMacApp(b, .{
+            .name = @tagName(@import("build.zig.zon").name),
+            .root_source_file = b.path("src/main.zig"),
+            .config = b.path("src/config.zig"),
+            .theme = b.path("src/Theme.zig"),
+            .optimize = optimize,
+        });
+    } else {
+        const too_old = b.addFail("this version of vapor cannot build Mac apps; a newer one is needed");
+        b.step("macos", "Build the app as a Mac program").dependOn(&too_old.step);
+    }
 
     const wasm_target = b.standardTargetOptions(.{
         .default_target = .{ .cpu_arch = .wasm32, .os_tag = .wasi },

@@ -938,7 +938,18 @@ const RunOptions = struct {
     port: ?u16 = null,
     host: ?[]const u8 = null,
     port_explicit: bool = false,
+    /// Build the app as a Mac program instead of a site.
+    mac: bool = false,
 };
+
+/// There is no browser to reload when a Mac app is rebuilt.
+fn ignoreWsText(_: []const u8) void {}
+
+test "parseRunOptions reads --mac beside other flags" {
+    const options = parseRunOptions(&.{ "--mac", "-r" });
+    try std.testing.expect(options.mac and options.release);
+    try std.testing.expect(!parseRunOptions(&.{"-r"}).mac);
+}
 
 fn parseRunOptions(args: []const [:0]const u8) RunOptions {
     var run_options = RunOptions{};
@@ -954,6 +965,8 @@ fn parseRunOptions(args: []const [:0]const u8) RunOptions {
                 run_options.release = true;
             } else if (std.mem.eql(u8, arg, "--ssg")) {
                 run_options.ssg = true;
+            } else if (std.mem.eql(u8, arg, "--mac")) {
+                run_options.mac = true;
             } else if (std.mem.eql(u8, arg, "--open")) {
                 run_options.open = true;
             } else if (std.mem.eql(u8, arg, "--port") or std.mem.eql(u8, arg, "-p")) {
@@ -1206,6 +1219,48 @@ fn buildCommand(cmds: []const []const u8) !void {
         try callCommand(&.{ "zig", "build-exe", "server.zig", "-target", "aarch64-macos", "-O", "ReleaseFast" });
         return;
     }
+}
+
+/// Whether `--mac` can work here; says why if not.
+fn canBuildMac(opts: RunOptions) bool {
+    if (framework_type != .vapor) {
+        MetalUI.printError("--mac is for vapor apps", "usage: metal vapor run --mac");
+        return false;
+    }
+    if (builtin.os.tag != .macos) {
+        MetalUI.printError("--mac needs a Mac", "AppKit, which draws the window, is only there");
+        return false;
+    }
+    const source = std.Io.Dir.cwd().readFileAlloc(main_init.io, "build.zig", allocator, .limited(1024 * 1024)) catch {
+        MetalUI.printError("No build.zig here", "run this in the app's directory");
+        return false;
+    };
+    defer allocator.free(source);
+    if (std.mem.indexOf(u8, source, "addMacApp") == null) {
+        MetalUI.printError(
+            "This app's build.zig has no Mac build",
+            "add vapor's addMacApp to it; see \"Running in a Mac window\" in vapor's README",
+        );
+        return false;
+    }
+    if (opts.generate or opts.static or opts.ssg or opts.port != null or opts.host != null) {
+        MetalUI.printWarning("Ignored", "options for a site have no effect with --mac");
+    }
+    return true;
+}
+
+/// Where `zig build macos` installs the app.
+const mac_exe_dir = "zig-out/macos";
+
+/// A release is ReleaseSafe: size matters for wasm, which is downloaded on a
+/// visit, and not here.
+fn macBuildCommand(release: bool) []const []const u8 {
+    return if (release) &.{ "zig", "build", "macos", "--release=safe" } else &.{ "zig", "build", "macos" };
+}
+
+test macBuildCommand {
+    try std.testing.expectEqual(3, macBuildCommand(false).len);
+    try std.testing.expectEqualStrings("--release=safe", macBuildCommand(true)[3]);
 }
 
 /// Build the zig project with the appropriate flags.
@@ -2061,6 +2116,26 @@ fn run() !u8 {
             // build doesn't leave a zombie child.
             proc_state.install();
 
+            // A Mac app is a window: there is nothing to serve.
+            if (run_options.mac) {
+                if (!canBuildMac(run_options)) return ExitCode.failure;
+                MetalUI.printServerBanner(framework, 0, run_options);
+                watcher.runWithConfig(0, local_allocator2, .{
+                    .make_command = macBuildCommand(run_options.release),
+                    .enable_keyboard_shortcuts = true,
+                    .process_environ = main_init.minimal.environ,
+                    .start_websocket_server = false,
+                    .notify_websocket = ignoreWsText,
+                    .run_installed_exe = true,
+                    .installed_exe_dir = mac_exe_dir,
+                    .mac_window = true,
+                }) catch |err| {
+                    MetalUI.printError("Watcher failed", @errorName(err));
+                    return ExitCode.failure;
+                };
+                return ExitCode.ok;
+            }
+
             // Backend frameworks (reverb, canopy) are their own server.
             // metal rebuilds on change and restarts that server: the
             // metal.zon `.run_command`, or else the one executable `zig
@@ -2166,6 +2241,17 @@ fn run() !u8 {
             generate = run_options.generate;
             static_mode = run_options.static;
             release_mode = run_options.release;
+
+            if (run_options.mac) {
+                if (!canBuildMac(run_options)) return ExitCode.failure;
+                MetalUI.printStep("Building", if (run_options.release) "Mac app, release" else "Mac app, debug");
+                callCommand(macBuildCommand(run_options.release)) catch {
+                    MetalUI.printError("Build failed", "see errors above");
+                    return ExitCode.failure;
+                };
+                MetalUI.printSuccess("Built", mac_exe_dir);
+                return ExitCode.ok;
+            }
 
             // This is the one that matters most: `metal vapor build && deploy`
             // must not deploy a build that failed.

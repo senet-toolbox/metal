@@ -1,8 +1,8 @@
 //! Process-wide shutdown plumbing.
 //!
-//! Stores the PID of the most recently spawned child (the user's app under
+//! Stores the PIDs of the running build and of the user's app (under
 //! `metal run`) and installs a SIGINT/SIGTERM handler that:
-//!   1. Forwards the signal to the child so it can exit cleanly,
+//!   1. Forwards the signal to both so they can exit cleanly,
 //!   2. Restores the terminal (cursor on, attributes reset, raw mode off),
 //!   3. Calls _exit(130) — the conventional exit code for SIGINT.
 //!
@@ -13,9 +13,13 @@
 const std = @import("std");
 const builtin = @import("builtin");
 
-/// PID of the watcher's currently running child process. 0 means no child.
-/// Updated atomically by the watcher when it spawns/reaps.
+/// PID of the build the watcher is running. 0 means none. Updated atomically
+/// by the watcher when it spawns/reaps.
 pub var child_pid: std.atomic.Value(i32) = std.atomic.Value(i32).init(0);
+
+/// PID of the user's app, a server or a Mac window. 0 means none. Not the same
+/// as `child_pid`: a Mac app stays open while the next build runs.
+pub var app_pid: std.atomic.Value(i32) = std.atomic.Value(i32).init(0);
 
 /// Saved termios so the signal handler can restore the terminal if the watcher
 /// is in raw mode at the time of SIGINT. `raw_mode_fd == -1` means raw mode is
@@ -48,10 +52,10 @@ fn restoreTerminal() void {
 }
 
 fn handler(_: std.posix.SIG) callconv(.c) void {
-    const pid = child_pid.load(.acquire);
-    if (pid > 0) {
+    for ([_]*std.atomic.Value(i32){ &child_pid, &app_pid }) |process| {
+        const pid = process.load(.acquire);
         // SIGTERM gives the child a chance to clean up. Ignore the return value.
-        _ = std.c.kill(@intCast(pid), std.posix.system.SIG.TERM);
+        if (pid > 0) _ = std.c.kill(@intCast(pid), std.posix.system.SIG.TERM);
     }
     restoreTerminal();
     std.c._exit(130);
