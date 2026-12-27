@@ -65,6 +65,9 @@ Developing vapor itself? Point a new app at your checkout instead:
 metal vapor create my-app --vapor-path ../vapor
 ```
 
+To make a vapor that has no release yet the default for new apps, build metal
+with its tag or commit: `zig build -Dvapor-ref=<commit>`.
+
 ## Commands
 
 ```

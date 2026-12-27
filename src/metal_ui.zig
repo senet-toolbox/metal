@@ -1,6 +1,6 @@
 const std = @import("std");
 const version = @import("build_options").version;
-const vapor_ref = @import("main.zig").vapor_ref;
+const vapor_pin = @import("main.zig").vapor_pin;
 
 // REVERB
 // const reverb_logo = [_][]const u8{
@@ -833,7 +833,7 @@ pub fn printVersion() void {
         Ansi.bright_cyan,
         Ansi.reset,
         Ansi.bright_green,
-        vapor_ref,
+        vapor_pin,
         Ansi.reset,
         Ansi.dim,
         Ansi.reset,

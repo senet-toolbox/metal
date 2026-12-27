@@ -819,7 +819,7 @@ fn runCreateCommand(dir_name: []const u8, vapor_path: ?[]const u8) !u8 {
     }
 
     // Pull in the vapor release this template is written against.
-    MetalUI.printStep("Fetching", "vapor " ++ vapor_ref);
+    MetalUI.printStep("Fetching", "vapor " ++ vapor_pin);
     zigFetchSave("vapor", packageUrl(.vapor), .{ .path = dir_name }) catch {
         MetalUI.printError("Could not fetch vapor into", dir_name);
         print("\n  {s}The files are on disk, but the project will not build until you{s}\n", .{ Ansi.dim, Ansi.reset });
@@ -865,6 +865,10 @@ fn linkLocalVapor(project_dir: std.Io.Dir, dir_name: []const u8, vapor_abs: []co
 /// "main", which would let new apps float.
 pub const vapor_ref = "v3.7.1";
 
+/// What new apps get: `vapor_ref`, unless this metal was built with
+/// `-Dvapor-ref=<tag or commit>`.
+pub const vapor_pin = @import("build_options").vapor_ref orelse vapor_ref;
+
 const Packages = enum {
     auth,
     vaporize,
@@ -894,7 +898,7 @@ fn packageUrl(package_tag: Packages) []const u8 {
     return switch (package_tag) {
         .auth => "git+https://github.com/tether-labs/auth",
         .vaporize => "git+https://github.com/tether-labs/vaporize",
-        .vapor => "git+https://github.com/senet-toolbox/vapor#" ++ vapor_ref,
+        .vapor => "git+https://github.com/senet-toolbox/vapor#" ++ vapor_pin,
     };
 }
 

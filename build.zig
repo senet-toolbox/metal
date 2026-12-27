@@ -29,6 +29,12 @@ pub fn build(b: *std.Build) void {
     // The version lives in build.zig.zon alone; metal_ui prints this copy.
     const options = b.addOptions();
     options.addOption([]const u8, "version", @import("build.zig.zon").version);
+    // For trying an unreleased vapor; released builds leave it out.
+    options.addOption(?[]const u8, "vapor_ref", b.option(
+        []const u8,
+        "vapor-ref",
+        "The vapor tag or commit new apps get, instead of the one in src/main.zig",
+    ));
     const options_mod = options.createModule();
 
     // We will also create a module for our other entry point, 'main.zig'.
