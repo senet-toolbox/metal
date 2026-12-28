@@ -12,6 +12,7 @@ const builtin = @import("builtin");
 const MetalConfigMod = @import("metal_config.zig");
 const proc_state = @import("proc_state.zig");
 const Time = @import("Time.zig");
+const update = @import("update.zig");
 
 const Ansi = MetalUI.Ansi;
 
@@ -43,6 +44,7 @@ const Command = enum {
     doctor,
     clean,
     upgrade,
+    update,
 };
 
 const GenOptions = struct {
@@ -100,6 +102,7 @@ fn parseCommand(cmd: []const u8) Command {
     if (std.mem.eql(u8, cmd, "doctor")) return .doctor;
     if (std.mem.eql(u8, cmd, "clean")) return .clean;
     if (std.mem.eql(u8, cmd, "upgrade")) return .upgrade;
+    if (std.mem.eql(u8, cmd, "update")) return .update;
     return .unknown;
 }
 
@@ -2023,6 +2026,23 @@ fn run() !u8 {
         .clean => return runCleanCommand(),
 
         .upgrade => return runUpgradeCommand(),
+
+        .update => {
+            const usage = "usage: metal vapor update [version, branch or commit]";
+            if (framework_type != .vapor) {
+                MetalUI.printError("Only vapor can be updated", usage);
+                return ExitCode.usage;
+            }
+            if (args.len > 4 or (args.len == 4 and (args[3].len == 0 or args[3][0] == '-'))) {
+                MetalUI.printError("Unknown option", usage);
+                return ExitCode.usage;
+            }
+            return switch (try update.run(allocator, main_init.io, if (args.len == 4) args[3] else null)) {
+                .ok => ExitCode.ok,
+                .usage => ExitCode.usage,
+                .failure => ExitCode.failure,
+            };
+        },
 
         .create => {
             if (args.len < 4) {

@@ -327,6 +327,7 @@ pub fn printFrameworkHelp(framework: []const u8) void {
     printCommandItem("release", "Run the full release pipeline", "🚀");
     printCommandItem("gen <type> <name>", "Generate a file from a template", "⚡");
     printCommandItem("add <package>", "Add a dependency", "➕");
+    if (is_vapor) printCommandItem("update [version]", "Move the app to a newer vapor", "🔄");
     printCommandItem("doctor", "Check tooling (zig, wasm-opt, brotli...)", "🩺");
     printCommandItem("clean", "Remove zig-out and .zig-cache", "🧹");
     printCommandItem("help", "Show this help message", "❓");

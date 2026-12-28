@@ -36,6 +36,7 @@ const modules = .{
     @import("techy_spinner.zig"),
     @import("tests.zig"),
     @import("time/epoch.zig"),
+    @import("update.zig"),
     @import("watcher.zig"),
 };
 

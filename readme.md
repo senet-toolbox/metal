@@ -81,6 +81,7 @@ metal <framework> <command> [options]
 | `build` | build once |
 | `release` | build → wasm-opt → brotli |
 | `add <package>` | `zig fetch --save` a known package |
+| `update [version]` | move the app to a newer vapor (see below) |
 | `gen <type> <Name>` | generate a source file from a template |
 | `doctor` | check the toolchain |
 | `clean` | remove `zig-out/`, `.zig-cache/` |
@@ -91,6 +92,12 @@ Both are also valid without a framework: `metal doctor`, `metal clean`,
 `metal upgrade`, `metal version`, `metal help`.
 
 Packages `add` knows: `vapor`, `vaporize`, `auth`.
+
+`metal vapor update`, in an app's folder, moves it to vapor's newest version; an
+app that follows a branch gets that branch's newest commit. To move to a
+certain one, name it: `metal vapor update 3.12.7`, or a branch or commit. An
+app fixed to a bare commit has to be told once what to follow. It only changes
+`build.zig.zon`, and never goes back to an older version unless you name it.
 
 Gen types for vapor: `page`, `component`, `card`, `button`, `fetch` — each
 file's header comment shows how to use it, and CI compiles all of them against
