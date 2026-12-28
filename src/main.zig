@@ -10,6 +10,7 @@ const SpinnerUI = @import("spinner.zig");
 const TechyUI = @import("techy_spinner.zig");
 const builtin = @import("builtin");
 const MetalConfigMod = @import("metal_config.zig");
+const QuickBuild = @import("quick_build.zig");
 const proc_state = @import("proc_state.zig");
 const Time = @import("Time.zig");
 const update = @import("update.zig");
@@ -1256,6 +1257,8 @@ fn canBuildMac(opts: RunOptions) bool {
     return true;
 }
 
+const default_build_command: []const []const u8 = &.{ "zig", "build" };
+
 /// Where `zig build macos` installs the app.
 const mac_exe_dir = "zig-out/macos";
 
@@ -1268,6 +1271,26 @@ fn macBuildCommand(release: bool) []const []const u8 {
 test macBuildCommand {
     try std.testing.expectEqual(3, macBuildCommand(false).len);
     try std.testing.expectEqualStrings("--release=safe", macBuildCommand(true)[3]);
+}
+
+/// Whether `metal vapor run` keeps Zig running between builds: a plain debug
+/// build, of an app that has vapor's `-Ddev`, with nothing against it in
+/// metal.zon.
+fn usesQuickBuild(opts: RunOptions, config: MetalConfigMod.MetalConfig, build_zig: []const u8) bool {
+    if (opts.release or opts.generate or opts.static or opts.ssg) return false;
+    if (config.build_command != null or config.quick_build == false) return false;
+    return QuickBuild.isSupportedBy(build_zig);
+}
+
+test usesQuickBuild {
+    const build_zig = "vapor_build.addDevOption(b, exe);";
+    try std.testing.expect(usesQuickBuild(.{}, .{}, build_zig));
+    try std.testing.expect(usesQuickBuild(.{}, .{ .quick_build = true }, build_zig));
+    try std.testing.expect(!usesQuickBuild(.{}, .{ .quick_build = false }, build_zig));
+    try std.testing.expect(!usesQuickBuild(.{}, .{ .build_command = &.{ "make", "site" } }, build_zig));
+    try std.testing.expect(!usesQuickBuild(.{ .release = true }, .{}, build_zig));
+    try std.testing.expect(!usesQuickBuild(.{ .static = true }, .{}, build_zig));
+    try std.testing.expect(!usesQuickBuild(.{}, .{}, "b.installArtifact(exe);"));
 }
 
 /// Build the zig project with the appropriate flags.
@@ -2184,6 +2207,7 @@ fn run() !u8 {
                     .process_environ = main_init.minimal.environ,
                     .start_websocket_server = false,
                     .notify_websocket = null,
+                    .make_command = (if (loaded_cfg) |lc| lc.config.build_command else null) orelse default_build_command,
                     .run_after_build = if (loaded_cfg) |lc| lc.config.run_command else null,
                     .run_installed_exe = true,
                 }) catch |err| {
@@ -2226,8 +2250,22 @@ fn run() !u8 {
             // The dev reload WebSocket rides on the same Reverb server as HTTP.
             watcher_ws_port_global = effective_port;
 
-            // runBuild has already explained the failure.
-            runBuild(run_options) catch return ExitCode.failure;
+            const metal_config: MetalConfigMod.MetalConfig = if (loaded_cfg) |lc| lc.config else .{};
+            const build_zig = std.Io.Dir.cwd().readFileAlloc(main_init.io, "build.zig", allocator, .limited(1024 * 1024)) catch "";
+            defer allocator.free(build_zig);
+            const quick = usesQuickBuild(run_options, metal_config, build_zig);
+
+            // Both have already explained a failure. A quick build is the
+            // watcher's: it goes on after a mistake, too.
+            if (metal_config.build_command) |build_command| {
+                MetalUI.printStep("Building", "with build_command from metal.zon");
+                callCommand(build_command) catch {
+                    MetalUI.printError("Build failed", "see errors above\n");
+                    return ExitCode.failure;
+                };
+            } else if (!quick) {
+                runBuild(run_options) catch return ExitCode.failure;
+            }
 
             // Start HTTP + WebSocket server in a background thread
             const server_thread = try std.Thread.spawn(.{}, initServer, .{ host, effective_port, local_allocator1 });
@@ -2246,8 +2284,10 @@ fn run() !u8 {
                 .process_environ = main_init.minimal.environ,
                 .start_websocket_server = false,
                 .notify_websocket = sendDevWsText,
-                // runBuild above already built; the watcher prints "ready".
-                .initial_build = false,
+                .make_command = metal_config.build_command orelse default_build_command,
+                .quick_build = quick,
+                // Otherwise it was built above; the watcher prints "ready".
+                .initial_build = quick,
             }) catch |err| {
                 MetalUI.printError("Watcher failed", @errorName(err));
                 return ExitCode.failure;

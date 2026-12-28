@@ -843,7 +843,7 @@ pub fn printVersion() void {
     std.debug.print("    {s}•{s} Canopy  {s}Full-stack{s}\n\n", .{ Ansi.bright_cyan, Ansi.reset, Ansi.dim, Ansi.reset });
 
     std.debug.print("  {s}Requirements:{s}\n", .{ Ansi.bright_white, Ansi.reset });
-    std.debug.print("    {s}•{s} Zig {s}0.16.0{s}\n\n", .{
+    std.debug.print("    {s}•{s} Zig {s}0.17.0{s}\n\n", .{
         Ansi.bright_cyan,
         Ansi.reset,
         Ansi.bright_green,

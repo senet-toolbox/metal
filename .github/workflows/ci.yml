@@ -67,6 +67,11 @@ jobs:
         working-directory: metal
         run: zig build
 
+      # metal is built with 0.16 above; the apps it makes need 0.17.
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+
       - name: Create, build and generate an app
         run: |
           mkdir scratch && cd scratch

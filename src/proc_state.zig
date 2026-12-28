@@ -1,8 +1,8 @@
 //! Process-wide shutdown plumbing.
 //!
 //! Stores the PIDs of the running build and of the user's app (under
-//! `metal run`) and installs a SIGINT/SIGTERM handler that:
-//!   1. Forwards the signal to both so they can exit cleanly,
+//! `metal run`) and installs a SIGINT/SIGTERM/SIGHUP handler that:
+//!   1. Ends both so they can exit cleanly, and the Zig that quick builds use,
 //!   2. Restores the terminal (cursor on, attributes reset, raw mode off),
 //!   3. Calls _exit(130) — the conventional exit code for SIGINT.
 //!
@@ -20,6 +20,9 @@ pub var child_pid: std.atomic.Value(i32) = std.atomic.Value(i32).init(0);
 /// PID of the user's app, a server or a Mac window. 0 means none. Not the same
 /// as `child_pid`: a Mac app stays open while the next build runs.
 pub var app_pid: std.atomic.Value(i32) = std.atomic.Value(i32).init(0);
+
+/// Process group of the Zig that `quick_build.zig` keeps running. 0 means none.
+pub var build_group: std.atomic.Value(i32) = std.atomic.Value(i32).init(0);
 
 /// Saved termios so the signal handler can restore the terminal if the watcher
 /// is in raw mode at the time of SIGINT. `raw_mode_fd == -1` means raw mode is
@@ -57,11 +60,14 @@ fn handler(_: std.posix.SIG) callconv(.c) void {
         // SIGTERM gives the child a chance to clean up. Ignore the return value.
         if (pid > 0) _ = std.c.kill(@intCast(pid), std.posix.system.SIG.TERM);
     }
+    const group = build_group.load(.acquire);
+    if (group > 0) _ = std.c.kill(-group, std.posix.system.SIG.TERM);
     restoreTerminal();
     std.c._exit(130);
 }
 
-/// Install SIGINT and SIGTERM handlers. No-op on Windows.
+/// Install SIGINT, SIGTERM and SIGHUP handlers. The last comes when the
+/// terminal is closed; a process in another group does not get it. No-op on Windows.
 pub fn install() void {
     if (builtin.os.tag == .windows) return;
 
@@ -72,4 +78,5 @@ pub fn install() void {
     };
     std.posix.sigaction(std.posix.system.SIG.INT, &act, null);
     std.posix.sigaction(std.posix.system.SIG.TERM, &act, null);
+    std.posix.sigaction(std.posix.system.SIG.HUP, &act, null);
 }

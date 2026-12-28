@@ -4,12 +4,12 @@ const vapor_build = @import("vapor");
 fn generateHtml(b: *std.Build, static: bool, atomic: bool) *std.Build.Step {
     const target = b.graph.host;
 
-    const optimize = std.builtin.OptimizeMode.Debug;
+    const optimize = std.builtin.OptimizeMode.debug;
 
     // ---------------------
     //  Local modules
     // ---------------------
-    const config_module = b.addModule("config", .{
+    const config_module = b.createModule(.{
         .root_source_file = b.path("src/config.zig"),
         .optimize = optimize,
     });
@@ -29,7 +29,7 @@ fn generateHtml(b: *std.Build, static: bool, atomic: bool) *std.Build.Step {
     vapor_module.addImport("config", config_module);
 
     // Theme — styling layer (depends on vapor)
-    const theme_module = b.addModule("theme", .{
+    const theme_module = b.createModule(.{
         .root_source_file = b.path("src/Theme.zig"),
         .target = target,
         .optimize = optimize,
@@ -42,7 +42,7 @@ fn generateHtml(b: *std.Build, static: bool, atomic: bool) *std.Build.Step {
     const generator_mod = b.createModule(.{
         .root_source_file = b.path("src/generator.zig"),
         .target = target,
-        .optimize = .Debug,
+        .optimize = .debug,
         // The generator runs natively and vapor's SSR path uses the C
         // allocator. macOS links libc implicitly; Linux does not.
         .link_libc = true,
@@ -159,6 +159,9 @@ pub fn build(b: *std.Build) void {
     //  Export all extern functions
     // ---------------------
     exe.rdynamic = true;
+
+    // `-Ddev`, for quick builds while developing. `metal vapor run` uses it.
+    vapor_build.addDevOption(b, exe);
 
     b.installArtifact(exe);
 

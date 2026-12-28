@@ -11,7 +11,8 @@
 //!         .watch_paths = .{ "src", "assets" },
 //!         .file_extensions = .{ ".zig", ".html", ".css" },
 //!         .exclude_dirs = .{ "zig-cache", "zig-out", "node_modules" },
-//!         .build_command = .{ "zig", "build" },
+//!         .quick_build = false,
+//!         .build_command = .{ "zig", "build", "-Dfoo" },
 //!         .run_command = .{ "zig-out/bin/server" },
 //!     }
 
@@ -25,7 +26,12 @@ pub const MetalConfig = struct {
     watch_paths: ?[]const []const u8 = null,
     file_extensions: ?[]const []const u8 = null,
     exclude_dirs: ?[]const []const u8 = null,
+    /// What `metal run` builds with, instead of `zig build`.
     build_command: ?[]const []const u8 = null,
+    /// `metal vapor run` keeps Zig running and rebuilds only what changed,
+    /// if the app's build.zig has vapor's `addDevOption`. False turns that
+    /// off, and so does a `build_command`.
+    quick_build: ?bool = null,
     /// What `metal reverb run` starts after each build. Unset, it starts
     /// the one executable in `zig-out/bin`.
     run_command: ?[]const []const u8 = null,

@@ -16,7 +16,7 @@ backend frameworks it only watches and rebuilds — your app is its own server.
 
 ## Requirements
 
-Zig 0.16. Run `metal doctor` to check the rest; `wasm-opt` and `brotli` are
+Zig 0.17. Run `metal doctor` to check the rest; `wasm-opt` and `brotli` are
 needed only for `metal vapor release`.
 
 ## Install
@@ -133,6 +133,29 @@ per type (`page` → `src/routes/`, components → `src/components/`) unless
 An explicit `--port` that is already in use is an error. A default port that is
 in use falls back to the next free port and says so.
 
+### Quick rebuilds
+
+`metal vapor run` keeps Zig running in the background. It rebuilds only what a
+change touches, usually in a fraction of a second, and the page reloads. The
+first build, and one after pressing `r`, starts from the beginning.
+
+This needs Zig 0.17 and one line in the app's `build.zig`, after the wasm
+`exe` is set up; new apps have it:
+
+```zig
+vapor_build.addDevOption(b, exe);
+```
+
+Without that line metal runs `zig build` after each change, as it does for
+`--release`, `--static`, `--generate` and `--ssg`, for `--mac` and for
+backends. To have that for every run, say so in `metal.zon`:
+
+```zig
+.{
+    .quick_build = false,
+}
+```
+
 ### Mac apps
 
 Experimental. `metal vapor run --mac` shows the same app in a Mac window, with
@@ -186,6 +209,10 @@ Optional `metal.zon` in the project root:
 
 Precedence is flag > `metal.zon` > default.
 
+`.build_command = .{ "zig", "build", "-Dfoo" }` replaces the `zig build` of
+`metal run`, for a site or a backend, the first time and after each change. It
+also turns quick rebuilds off.
+
 ## Exit codes
 
 | code | meaning |
@@ -199,6 +226,9 @@ So `metal vapor build && ./deploy.sh` does the right thing, and `metal doctor`
 can gate a setup script.
 
 ## Development
+
+metal itself still builds with Zig 0.16, because reverb does. The apps it makes
+need Zig 0.17.
 
 ```bash
 zig build          # also runs `check`

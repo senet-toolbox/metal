@@ -189,7 +189,7 @@ esac
 
 if ! command -v zig >/dev/null 2>&1; then
     say ""
-    say "metal needs Zig 0.16.0: https://ziglang.org/download/"
+    say "Apps need Zig 0.17.0: https://ziglang.org/download/"
 fi
 
 say ""

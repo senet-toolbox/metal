@@ -32,6 +32,7 @@ const modules = .{
     @import("metal_ui.zig"),
     @import("posix.zig"),
     @import("proc_state.zig"),
+    @import("quick_build.zig"),
     @import("spinner.zig"),
     @import("techy_spinner.zig"),
     @import("tests.zig"),

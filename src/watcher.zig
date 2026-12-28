@@ -11,6 +11,7 @@ const proc_state = @import("proc_state.zig");
 const fs_watcher = @import("fs_watcher.zig");
 const Time = @import("Time.zig");
 const posix = @import("posix.zig");
+const quick_build = @import("quick_build.zig");
 
 pub const Config = struct {
     watch_paths: []const []const u8 = &.{"src"},
@@ -45,6 +46,9 @@ pub const Config = struct {
     /// Build once before watching. Off when the caller has just built, as
     /// `metal vapor run` does before starting its server.
     initial_build: bool = true,
+    /// Keep Zig running and let it notice the changes, instead of running
+    /// `make_command` after each. See quick_build.zig.
+    quick_build: bool = false,
 };
 
 const InputState = struct {
@@ -75,6 +79,7 @@ const WatchContext = struct {
     /// `findInstalledExe` explains a miss once, not after every rebuild.
     warned_about_exe: bool = false,
     input_state: *InputState,
+    quick: ?quick_build.QuickBuild = null,
     threaded: std.Io.Threaded = undefined,
     io: std.Io = undefined,
 
@@ -161,7 +166,48 @@ const WatchContext = struct {
         std.debug.print("\n", .{});
     }
 
+    /// Starts Zig, again if it was running, and waits for its first build.
+    fn startQuickBuild(self: *WatchContext) !void {
+        const quick = &self.quick.?;
+        const before = quick.reported.load(.acquire);
+        std.debug.print("{s}Building...{s}\n", .{ ui.Ansi.dim, ui.Ansi.reset });
+        self.sendWebSocketText("reloading");
+        try quick.start();
+        while (quick.reported.load(.acquire) == before) Time.sleep(10 * std.time.ns_per_ms);
+    }
+
+    /// Zig finished a build, or quit. Runs on the thread that reads its output.
+    fn onQuickBuild(context: *anyopaque, event: quick_build.Event) void {
+        const self: *WatchContext = @ptrCast(@alignCast(context));
+        const output = switch (event) {
+            .built => |result| result.output,
+            .quit => |output| output,
+        };
+        if (output.len > 0) std.debug.print("\n{s}\n\n", .{output});
+        if (event == .built and event.built.ok) {
+            std.debug.print("{s}✓ Built{s}\n", .{ ui.Ansi.bright_green, ui.Ansi.reset });
+            self.sendWebSocketText("refresh");
+            return;
+        }
+        std.debug.print("{s}✗ Build failed{s}\n", .{ ui.Ansi.bright_red, ui.Ansi.reset });
+        // Any other word hides the page's "Reloading...".
+        self.sendWebSocketText("failed");
+    }
+
+    /// When build.zig and build.zig.zon last changed. Zig watches them too,
+    /// but it quits when build.zig does not compile.
+    fn buildFilesTime(self: *WatchContext) i128 {
+        var newest: i128 = 0;
+        for ([_][]const u8{ "build.zig", "build.zig.zon" }) |path| {
+            const stat = std.Io.Dir.cwd().statFile(self.io, path, .{}) catch continue;
+            newest = @max(newest, stat.mtime.nanoseconds);
+        }
+        return newest;
+    }
+
     fn buildAndRun(self: *WatchContext) !void {
+        if (self.quick != null) return self.startQuickBuild();
+
         // A window can stay open until there is a new one; a server has to
         // give up its port.
         if (!self.config.mac_window) try self.killCurrentProcess();
@@ -604,6 +650,18 @@ fn keyboardInputLoop(ctx: *WatchContext) !void {
 }
 
 fn watchFiles(self: *WatchContext) !void {
+    if (self.config.quick_build) self.quick = .{
+        .gpa = self.allocator,
+        .io = self.io,
+        .color = ui.Ansi.enabled,
+        .context = self,
+        .report = WatchContext.onQuickBuild,
+    };
+    defer if (self.quick) |*quick| quick.stop();
+    var build_files_time = self.buildFilesTime();
+    // A changed file that is not Zig, waiting to see whether Zig builds it in.
+    var pending: ?struct { since: i64, reported: u32 } = null;
+
     // Initial file scan to populate mod times
     _ = try self.scanForChanges();
 
@@ -652,7 +710,8 @@ fn watchFiles(self: *WatchContext) !void {
 
     if (try self.scanForChanges()) |changed_path| {
         ui.fileChanged(changed_path);
-        try self.buildAndRun();
+        // Zig, if it is running, has seen this for itself.
+        if (self.quick == null) try self.buildAndRun();
     }
 
     // Watch loop
@@ -715,6 +774,32 @@ fn watchFiles(self: *WatchContext) !void {
             Time.sleep(150 * std.time.ns_per_ms);
             break :blk true;
         };
+
+        if (self.quick) |*quick| {
+            const changed = if (should_scan) try self.scanForChanges() else null;
+            const build_files_now = self.buildFilesTime();
+            const build_files_changed = build_files_now != build_files_time;
+            build_files_time = build_files_now;
+            if (changed) |changed_path| {
+                ui.fileChanged(changed_path);
+                if (!std.mem.endsWith(u8, changed_path, ".zig")) pending = .{
+                    .since = Time.milliTimestamp(),
+                    .reported = quick.reported.load(.acquire),
+                };
+            }
+            if (!quick.alive.load(.acquire)) {
+                if (changed != null or build_files_changed) try self.startQuickBuild();
+            } else if (pending) |file| {
+                if (quick.reported.load(.acquire) != file.reported) {
+                    pending = null;
+                } else if (Time.milliTimestamp() - file.since > 500) {
+                    // Not part of the program: the page may load it itself.
+                    pending = null;
+                    self.sendWebSocketText("refresh");
+                }
+            }
+            continue;
+        }
 
         if (should_scan) {
             if (try self.scanForChanges()) |changed_path| {
