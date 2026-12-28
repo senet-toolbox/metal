@@ -572,7 +572,7 @@ fn isExecutable(io: std.Io, dir: std.Io.Dir, name: []const u8) bool {
 }
 
 fn consumeInput(state: *InputState) RequestedInput {
-    std.Io.Threaded.mutexLock(&state.mutex);
+    std.Io.Threaded.mutexLockUncancelable(&state.mutex);
     defer std.Io.Threaded.mutexUnlock(&state.mutex);
 
     const requested: RequestedInput = .{
@@ -632,7 +632,7 @@ fn keyboardInputLoop(ctx: *WatchContext) !void {
         if (n == 0) return; // EOF
         const key = std.ascii.toLower(byte[0]);
 
-        std.Io.Threaded.mutexLock(&ctx.input_state.mutex);
+        std.Io.Threaded.mutexLockUncancelable(&ctx.input_state.mutex);
         switch (key) {
             'r' => ctx.input_state.reload_requested = true,
             'o' => ctx.input_state.open_requested = true,
@@ -828,7 +828,7 @@ var ws_queue_tail: usize = 0; // next read slot
 var ws_queue_ready: bool = false;
 
 fn wsQueuePush(message: []const u8) void {
-    std.Io.Threaded.mutexLock(&ws_mutex);
+    std.Io.Threaded.mutexLockUncancelable(&ws_mutex);
     defer std.Io.Threaded.mutexUnlock(&ws_mutex);
     const next_head = (ws_queue_head + 1) % WS_QUEUE_SIZE;
     if (next_head == ws_queue_tail) return; // full, drop message
@@ -837,7 +837,7 @@ fn wsQueuePush(message: []const u8) void {
 }
 
 fn wsQueuePop() ?[]const u8 {
-    std.Io.Threaded.mutexLock(&ws_mutex);
+    std.Io.Threaded.mutexLockUncancelable(&ws_mutex);
     defer std.Io.Threaded.mutexUnlock(&ws_mutex);
     if (ws_queue_tail == ws_queue_head) return null;
     const message = ws_queue[ws_queue_tail];
@@ -847,7 +847,7 @@ fn wsQueuePop() ?[]const u8 {
 
 fn onConnection(ws: *Reverb.WebSocket, _: *Reverb.Context) !void {
     std.debug.print("Client connected\n", .{});
-    std.Io.Threaded.mutexLock(&ws_mutex);
+    std.Io.Threaded.mutexLockUncancelable(&ws_mutex);
     current_ws = ws;
     std.Io.Threaded.mutexUnlock(&ws_mutex);
     try ws.sendText("connected");
@@ -859,7 +859,7 @@ fn onMessage(_: *Reverb.WebSocket, message: Reverb.WebSocket.Message, _: *Reverb
             std.debug.print("{s}Message: {s}{s}\n", .{ ui.Ansi.dim, text, ui.Ansi.reset });
         },
         .Close => {
-            std.Io.Threaded.mutexLock(&ws_mutex);
+            std.Io.Threaded.mutexLockUncancelable(&ws_mutex);
             current_ws = null;
             std.Io.Threaded.mutexUnlock(&ws_mutex);
         },
@@ -879,12 +879,12 @@ fn sendCurrentWsText(message: []const u8) void {
 fn wsSenderLoop() void {
     while (true) {
         if (wsQueuePop()) |message| {
-            std.Io.Threaded.mutexLock(&ws_mutex);
+            std.Io.Threaded.mutexLockUncancelable(&ws_mutex);
             const ws = current_ws;
             std.Io.Threaded.mutexUnlock(&ws_mutex);
             if (ws) |w| {
                 w.sendText(message) catch {
-                    std.Io.Threaded.mutexLock(&ws_mutex);
+                    std.Io.Threaded.mutexLockUncancelable(&ws_mutex);
                     current_ws = null;
                     std.Io.Threaded.mutexUnlock(&ws_mutex);
                 };

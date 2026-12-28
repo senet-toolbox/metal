@@ -227,9 +227,6 @@ can gate a setup script.
 
 ## Development
 
-metal itself still builds with Zig 0.16, because reverb does. The apps it makes
-need Zig 0.17.
-
 ```bash
 zig build          # also runs `check`
 zig build test     # unit tests, root is src/tests.zig

@@ -52,11 +52,11 @@ const max_depth = 4;
 /// instantiated with concrete arguments.
 fn refAll(comptime T: type, comptime depth: usize) void {
     if (depth == 0) return;
-    inline for (comptime std.meta.declarations(T)) |decl| {
-        const Value = @TypeOf(@field(T, decl.name));
+    inline for (comptime std.meta.declarations(T)) |name| {
+        const Value = @TypeOf(@field(T, name));
 
         if (Value == type) {
-            const Decl = @field(T, decl.name);
+            const Decl = @field(T, name);
             switch (@typeInfo(Decl)) {
                 .@"struct", .@"enum", .@"union", .@"opaque" => {
                     if (comptime isOurs(Decl)) refAll(Decl, depth - 1);
@@ -70,13 +70,13 @@ fn refAll(comptime T: type, comptime depth: usize) void {
             // Naming a declaration analyses its type; taking its address is
             // what additionally pulls in a function's body.
             .@"fn" => |info| {
-                if (info.is_generic or info.is_var_args) {
-                    _ = @field(T, decl.name);
+                if (info.is_generic or info.attrs.varargs) {
+                    _ = @field(T, name);
                 } else {
-                    _ = &@field(T, decl.name);
+                    _ = &@field(T, name);
                 }
             },
-            else => _ = @field(T, decl.name),
+            else => _ = @field(T, name),
         }
     }
 }

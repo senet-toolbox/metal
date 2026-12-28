@@ -221,7 +221,7 @@ const MacImpl = struct {
         }
 
         for (paths, 0..) |p, i| {
-            const z = try allocator.dupeZ(u8, p);
+            const z = try allocator.dupeSentinel(u8, p, 0);
             defer allocator.free(z);
             const cs = c.CFStringCreateWithCString(null, z.ptr, c.kCFStringEncodingUTF8);
             if (cs == null) return error.OutOfMemory;
@@ -315,7 +315,7 @@ const LinuxImpl = struct {
         mask: u32,
     ) !void {
         // Add the root itself first.
-        const root_z = try allocator.dupeZ(u8, root);
+        const root_z = try allocator.dupeSentinel(u8, root, 0);
         defer allocator.free(root_z);
         _ = posix.inotify_add_watch(fd, root_z, mask) catch return;
 
@@ -329,7 +329,7 @@ const LinuxImpl = struct {
             if (entry.kind != .directory) continue;
             const sub = try std.fs.path.join(allocator, &.{ root, entry.path });
             defer allocator.free(sub);
-            const sub_z = try allocator.dupeZ(u8, sub);
+            const sub_z = try allocator.dupeSentinel(u8, sub, 0);
             defer allocator.free(sub_z);
             _ = posix.inotify_add_watch(fd, sub_z, mask) catch {};
         }

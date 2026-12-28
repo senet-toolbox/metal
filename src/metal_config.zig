@@ -39,8 +39,9 @@ pub const MetalConfig = struct {
 
 pub const LoadResult = struct {
     config: MetalConfig,
-    path: []const u8, // owned, free with the same allocator
-    raw: [:0]const u8, // owned, free with the same allocator
+    path: []const u8,
+    /// Owns everything above.
+    arena: std.heap.ArenaAllocator,
 };
 
 /// Tries `metal.zon` then `.metal.zon` in the current directory.
@@ -48,12 +49,15 @@ pub const LoadResult = struct {
 /// so the CLI can fall back to defaults rather than refusing to start.
 pub fn load(allocator: std.mem.Allocator) !?LoadResult {
     const cwd = std.Io.Dir.cwd();
+    var arena: std.heap.ArenaAllocator = .init(allocator);
+    errdefer arena.deinit();
+
     const candidates = [_][]const u8{ "metal.zon", ".metal.zon" };
     for (candidates) |name| {
         const source = cwd.readFileAllocOptions(
             Main.main_init.io,
             name,
-            allocator,
+            arena.allocator(),
             .unlimited,
             .of(u8),
             0,
@@ -62,34 +66,28 @@ pub fn load(allocator: std.mem.Allocator) !?LoadResult {
             else => return err,
         };
 
-        var diag: std.zon.parse.Diagnostics = .{};
-        const cfg = std.zon.parse.fromSliceAlloc(
-            MetalConfig,
-            allocator,
-            source,
-            &diag,
-            .{ .ignore_unknown_fields = true },
-        ) catch |err| {
-            std.debug.print(
-                "metal: failed to parse {s}: {s}\n",
-                .{ name, @errorName(err) },
-            );
-            allocator.free(source);
+        var diagnostics: std.zon.parse.Diagnostics = undefined;
+        const config = std.zon.parse.fromSlice(MetalConfig, .{
+            .gpa = allocator,
+            .arena = arena.allocator(),
+            .source = source,
+            .diagnostics = &diagnostics,
+            .ignore_unknown_fields = true,
+        }) catch |err| {
+            switch (err) {
+                error.ParseZon => std.debug.print("metal: ignoring {s}:\n{f}", .{ name, diagnostics.fmt(name) }),
+                error.OutOfMemory => return err,
+            }
+            arena.deinit();
             return null;
         };
 
-        const path_owned = try allocator.dupe(u8, name);
-        return LoadResult{
-            .config = cfg,
-            .path = path_owned,
-            .raw = source,
-        };
+        return .{ .config = config, .path = name, .arena = arena };
     }
+    arena.deinit();
     return null;
 }
 
-pub fn freeLoaded(allocator: std.mem.Allocator, loaded: LoadResult) void {
-    std.zon.parse.free(allocator, loaded.config);
-    allocator.free(loaded.path);
-    allocator.free(loaded.raw);
+pub fn freeLoaded(loaded: LoadResult) void {
+    loaded.arena.deinit();
 }

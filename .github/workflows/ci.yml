@@ -20,10 +20,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Pinned: metal tracks Zig closely and 0.16 removed APIs it uses.
+      # Pinned: metal tracks Zig closely and 0.17 removed APIs it uses.
       - uses: mlugg/setup-zig@v2
         with:
-          version: 0.16.0
+          version: 0.17.0
 
       - name: Formatting
         if: runner.os == 'Linux'
@@ -61,16 +61,11 @@ jobs:
           path: vapor
       - uses: mlugg/setup-zig@v2
         with:
-          version: 0.16.0
+          version: 0.17.0
 
       - name: Build metal
         working-directory: metal
         run: zig build
-
-      # metal is built with 0.16 above; the apps it makes need 0.17.
-      - uses: mlugg/setup-zig@v2
-        with:
-          version: 0.17.0
 
       - name: Create, build and generate an app
         run: |

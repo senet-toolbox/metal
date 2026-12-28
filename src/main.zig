@@ -1029,7 +1029,7 @@ fn isPortFree(port: u16) bool {
         .family = std.posix.AF.INET,
         .port = std.mem.nativeToBig(u16, port),
         .addr = @bitCast(self_addr.ip4.bytes),
-        .zero = .{0} ** 8,
+        .zero = @splat(0),
     };
 
     const addr_len: std.posix.socklen_t = switch (self_addr) {
@@ -1469,9 +1469,9 @@ pub fn isSafeRequestPath(path: []const u8) bool {
     // rejecting it keeps one meaning of a path across platforms.
     if (std.mem.indexOfScalar(u8, path, '\\') != null) return false;
 
-    if (std.ascii.indexOfIgnoreCase(path, "%2e") != null) return false;
-    if (std.ascii.indexOfIgnoreCase(path, "%2f") != null) return false;
-    if (std.ascii.indexOfIgnoreCase(path, "%5c") != null) return false;
+    if (std.ascii.findIgnoreCase(path, "%2e") != null) return false;
+    if (std.ascii.findIgnoreCase(path, "%2f") != null) return false;
+    if (std.ascii.findIgnoreCase(path, "%5c") != null) return false;
 
     var segments = std.mem.splitScalar(u8, path[1..], '/');
     while (segments.next()) |segment| {
@@ -1699,7 +1699,7 @@ fn handleRequest(ctx: *Reverb.Context) !void {
     var path: []const u8 = request_path;
     const mime = mimeForPath(path);
 
-    if (std.ascii.indexOfIgnoreCase(path, "com.chrome.devtools")) |_| {
+    if (std.ascii.findIgnoreCase(path, "com.chrome.devtools")) |_| {
         try ctx.STRING("Chrome Dev Tools Not found");
         return;
     }
@@ -1740,7 +1740,7 @@ fn handleRequest(ctx: *Reverb.Context) !void {
         }
     }
 
-    if (std.ascii.indexOfIgnoreCase(path, "vapor.wasm")) |_| {
+    if (std.ascii.findIgnoreCase(path, "vapor.wasm")) |_| {
         path = "/zig-out/bin/vapor.wasm";
         if (release_mode) path = "/zig-out/release/vapor.wasm";
     }
@@ -2143,7 +2143,7 @@ fn run() !u8 {
                 MetalUI.printWarning("Failed to load metal.zon", @errorName(err));
                 break :blk null;
             };
-            defer if (loaded_cfg) |lc| MetalConfigMod.freeLoaded(allocator, lc);
+            defer if (loaded_cfg) |lc| MetalConfigMod.freeLoaded(lc);
 
             // Resolve the bind address: --host > metal.zon > loopback.
             //

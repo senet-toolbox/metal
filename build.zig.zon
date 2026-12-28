@@ -28,7 +28,7 @@
 
     // Tracks the earliest Zig version that the package considers to be a
     // supported use case.
-    .minimum_zig_version = "0.16.0",
+    .minimum_zig_version = "0.17.0",
 
     // This field is optional.
     // Each dependency must either provide a `url` and `hash`, or a `path`.
@@ -37,8 +37,8 @@
     // internet connectivity.
     .dependencies = .{
         .reverb = .{
-            .url = "git+https://github.com/senet-toolbox/reverb#5211e508bf0c91c6c2663ef25017936efb85bd24",
-            .hash = "reverb-0.0.0-Gtb4yaeSDADfm6PRi6OxTbyRE-J_VlqD__RZqSABe3m9",
+            .url = "git+https://github.com/senet-toolbox/reverb#4cad318176decda012e132d0916fbd281dbcf16d",
+            .hash = "reverb-0.0.0-Gtb4yd2TDABH9PxCLlN2gzzx5JjCbN_q-TaKWydyQNnT",
         },
     },
     .paths = .{

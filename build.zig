@@ -86,9 +86,7 @@ pub fn build(b: *std.Build) void {
 
     // This allows the user to pass arguments to the application in the build
     // command itself, like this: `zig build run -- arg1 arg2 etc`
-    if (b.args) |args| {
-        run_cmd.addArgs(args);
-    }
+    run_cmd.addPassthruArgs();
 
     // This creates a build step. It will be visible in the `zig build --help` menu,
     // and can be selected like this: `zig build run`
@@ -151,7 +149,7 @@ fn addCheckStep(
     // are both macOS/BSD). Until that changes, a Linux check reports the
     // dependency's problems louder than ours. Our own Linux gaps are real
     // though — inotify code in fs_watcher.zig and clock_nanosleep in Time.zig
-    // both use std APIs that 0.16 moved — so keep the target one flag away.
+    // both use std APIs that move between Zig versions — so keep the target one flag away.
     const check_linux = b.option(
         bool,
         "check-linux",
@@ -208,13 +206,16 @@ fn addCheckStep(
 /// scaffolded projects, compiled by the generated project rather than by us.
 fn verifyCheckRootIsComplete(b: *std.Build, check_step: *std.Build.Step) void {
     const io = b.graph.io;
-    const root = b.build_root.handle;
+    // Zig keeps the result of this file; these make it look again.
+    b.dependOnFileContents(b.path("src/check.zig"));
+    b.dependOnDirectoryContents(b.path("src"));
 
-    const contents = root.readFileAlloc(io, "src/check.zig", b.allocator, .limited(1 << 20)) catch |err| {
+    const root = b.root.root_dir.handle;
+    const contents = root.readFileAlloc(io, b.pathJoin(&.{ b.root.sub_path, "src/check.zig" }), b.allocator, .limited(1 << 20)) catch |err| {
         std.debug.panic("check: cannot read src/check.zig: {t}", .{err});
     };
 
-    var src_dir = root.openDir(io, "src", .{ .iterate = true }) catch |err| {
+    var src_dir = root.openDir(io, b.pathJoin(&.{ b.root.sub_path, "src" }), .{ .iterate = true }) catch |err| {
         std.debug.panic("check: cannot open src/: {t}", .{err});
     };
     defer src_dir.close(io);
@@ -225,6 +226,7 @@ fn verifyCheckRootIsComplete(b: *std.Build, check_step: *std.Build.Step) void {
     var missing = std.array_list.Managed([]const u8).init(b.allocator);
 
     while (walker.next(io) catch @panic("walk failed")) |entry| {
+        if (entry.kind == .directory) b.dependOnDirectoryContents(b.path(b.pathJoin(&.{ "src", entry.path })));
         if (entry.kind != .file) continue;
         if (!std.mem.endsWith(u8, entry.path, ".zig")) continue;
 
