@@ -3,11 +3,15 @@
 This file exists so a fresh session starts informed instead of re-deriving.
 **Start with "Current task" below**; the rest is durable background.
 
-## Current task (2026-12-28): release metal 3.0.0, new apps on vapor 4.0.0
+## Current task (2026-12-29): release metal 3.1.0, new apps on vapor 4.3.0
 
-Both need Zig 0.17. `vapor_ref` is `v4.0.0` and `build.zig.zon` is **3.0.0**.
-Vapor's tag has to be on GitHub first; ask before pushing metal's `v3.0.0`.
+Both need Zig 0.17. `vapor_ref` is `v4.3.0` and `build.zig.zon` is **3.1.0**.
+Vapor's tag has to be on GitHub first; ask before pushing metal's `v3.1.0`.
 The last metal for Zig 0.16 is 2.2.1.
+
+`src/dev_reload.zig` and `.js` reload pages after a build. The page asks, from
+a Web Worker, which build is the last one: hidden tabs' own timers nearly stop,
+and loom closes a connection that is quiet for a minute.
 
 Every 3.1.x vapor crashes `zig build -Dgenerate=true` on x86_64 Linux
 (`index out of bounds: index 170, len 5` in css/values.zig, an unset
