@@ -87,7 +87,8 @@ pub fn run(gpa: Allocator, io: std.Io, wanted: ?[]const u8) !Result {
     } else {
         MetalUI.printSuccess("Updated", try std.fmt.allocPrint(arena, "vapor {f} → {f}", .{ from, to }));
         if (from.major()) |old| if (to.major()) |new| if (new > old) {
-            hint("A new major version changes the API. Move the app's code over with:", "zig build migrate");
+            hint("A new major version needs changes in your app, listed in:", "https://github.com/senet-toolbox/vapor/blob/main/CHANGELOG.md");
+            if (new >= 4 and old < 4) hint("Vapor 4 needs", "Zig 0.17.0");
         };
     }
     std.debug.print("\n", .{});

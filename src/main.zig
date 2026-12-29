@@ -867,10 +867,7 @@ fn linkLocalVapor(project_dir: std.Io.Dir, dir_name: []const u8, vapor_abs: []co
 ///
 /// Must name a vapor tag (`git tag` name, e.g. "v3.1.0"); release.yml refuses
 /// "main", which would let new apps float.
-///
-/// For now a commit: no vapor release builds with Zig 0.17 yet. Name the tag
-/// here once there is one, before releasing metal.
-pub const vapor_ref = "797acdfd4d377a01da84ec037275c2757eef82b4";
+pub const vapor_ref = "v4.0.0";
 
 /// What new apps get: `vapor_ref`, unless this metal was built with
 /// `-Dvapor-ref=<tag or commit>`.

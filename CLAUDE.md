@@ -3,12 +3,11 @@
 This file exists so a fresh session starts informed instead of re-deriving.
 **Start with "Current task" below**; the rest is durable background.
 
-## Current task (2026-11-02): release metal 2.2.0, new apps on vapor 3.7.1
+## Current task (2026-12-28): release metal 3.0.0, new apps on vapor 4.0.0
 
-`vapor_ref` is `v3.7.1` (vapor's newest tag) and `build.zig.zon` is
-**2.2.0**, committed locally and not tagged: ask before pushing the `v2.2.0`
-tag. 3.6.0 changed what `.duration(ms)` animates (looks only, not size);
-the scaffold's Page.zig animates a transform and colours, which stay.
+Both need Zig 0.17. `vapor_ref` is `v4.0.0` and `build.zig.zon` is **3.0.0**.
+Vapor's tag has to be on GitHub first; ask before pushing metal's `v3.0.0`.
+The last metal for Zig 0.16 is 2.2.1.
 
 Every 3.1.x vapor crashes `zig build -Dgenerate=true` on x86_64 Linux
 (`index out of bounds: index 170, len 5` in css/values.zig, an unset
@@ -141,7 +140,7 @@ use `${=VAR}` for word-splitting.
 
 ## State of metal
 
-Builds clean on Zig 0.16. Error handling is genuinely good — **267 `try` against
+Builds clean on Zig 0.17. Error handling is genuinely good — **267 `try` against
 6 `catch unreachable`**. ~7,900 lines of real source
 (`find src -name '*.zig' -not -path '*/templates/*'`).
 
