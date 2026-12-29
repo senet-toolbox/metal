@@ -190,7 +190,6 @@ const WatchContext = struct {
             return;
         }
         std.debug.print("{s}✗ Build failed{s}\n", .{ ui.Ansi.bright_red, ui.Ansi.reset });
-        // Any other word hides the page's "Reloading...".
         self.sendWebSocketText("failed");
     }
 
@@ -269,6 +268,7 @@ const WatchContext = struct {
                     try self.killCurrentProcess();
                     self.startApp();
                 } else {
+                    self.sendWebSocketText("failed");
                     // On failure, we might want to show the error
                     // Read stderr to get the actual error message
                     display.fail("Build failed - check your code");
@@ -303,6 +303,7 @@ const WatchContext = struct {
                 }
             },
             else => {
+                self.sendWebSocketText("failed");
                 display.fail("Build interrupted");
             },
         }
@@ -327,7 +328,11 @@ const WatchContext = struct {
                     continue;
                 }
 
-                const stat = try cwd.statFile(self.io, path, .{});
+                // An editor that saves by renaming may have just moved it.
+                const stat = cwd.statFile(self.io, path, .{}) catch {
+                    self.allocator.free(path);
+                    continue;
+                };
                 const mod_time = stat.mtime.nanoseconds;
 
                 if (self.last_mod_times.getEntry(path)) |existing| {

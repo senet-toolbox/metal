@@ -10,5 +10,6 @@ test {
     _ = @import("time/epoch.zig");
     _ = @import("file_contents.zig");
     _ = @import("quick_build.zig");
+    _ = @import("dev_reload.zig");
     _ = @import("update.zig");
 }

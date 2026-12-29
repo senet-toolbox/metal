@@ -134,42 +134,6 @@
         caret-color: inherit;
         transition: background-color 5000s ease-in-out 0s;
       }
-
-      .reload-indicator {
-        position: fixed;
-        top: 16px;
-        right: 16px;
-        background: #1a1a1a;
-        color: #fff;
-        padding: 10px 16px;
-        border-radius: 6px;
-        display: none;
-        align-items: center;
-        gap: 10px;
-        font-family: system-ui, sans-serif;
-        font-size: 14px;
-        z-index: 99999;
-        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
-      }
-
-      .reload-indicator.visible {
-        display: flex;
-      }
-
-      .reload-spinner {
-        width: 14px;
-        height: 14px;
-        border: 2px solid #333;
-        border-top-color: #fff;
-        border-radius: 50%;
-        animation: spin 0.8s linear infinite;
-      }
-
-      @keyframes spin {
-        to {
-          transform: rotate(360deg);
-        }
-      }
     </style>
   </head>
 

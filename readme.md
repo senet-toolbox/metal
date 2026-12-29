@@ -133,6 +133,13 @@ per type (`page` → `src/routes/`, components → `src/components/`) unless
 An explicit `--port` that is already in use is an error. A default port that is
 in use falls back to the next free port and says so.
 
+### Reloading the page
+
+Every open tab of the app reloads after a build, also one in the background. A
+note in the corner says when metal is building, when a build failed and the page
+still shows the last one that worked, and when metal is not running. The page
+reloads by itself once it is back.
+
 ### Quick rebuilds
 
 `metal vapor run` keeps Zig running in the background. It rebuilds only what a

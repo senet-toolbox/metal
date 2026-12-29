@@ -5,6 +5,7 @@ const Contents = @import("file_contents.zig").Contents;
 const print = std.debug.print;
 const Reverb = @import("reverb");
 const watcher = @import("watcher.zig");
+const dev_reload = @import("dev_reload.zig");
 const MetalUI = @import("metal_ui.zig");
 const SpinnerUI = @import("spinner.zig");
 const TechyUI = @import("techy_spinner.zig");
@@ -1575,84 +1576,6 @@ var generate: bool = false;
 var ssg: bool = false;
 var release_mode: bool = false;
 var allocator = std.heap.page_allocator;
-var watcher_ws_port_global: u16 = 3003;
-
-const reload_div =
-    \\  <div id="reload-indicator" class="reload-indicator">
-    \\    <div class="reload-spinner"></div>
-    \\    <span>Reloading... <span id="reload-timer">0.0</span>s</span>
-    \\  </div>
-;
-
-const dev_ws_script_template =
-    \\<script>
-    \\const socket = new WebSocket("ws://localhost:{d}");
-    \\socket.onopen = function (event) {{}};
-    \\let reloadStartTime = null;
-    \\let reloadTimerInterval = null;
-    \\function showReloading() {{
-    \\  const reloadIndicator = document.getElementById("reload-indicator");
-    \\  const reloadTimer = document.getElementById("reload-timer");
-    \\  if (!reloadIndicator || !reloadTimer) return;
-    \\  reloadStartTime = performance.now();
-    \\  reloadIndicator.classList.add("visible");
-    \\  reloadTimerInterval = setInterval(() => {{
-    \\    const elapsed = (performance.now() - reloadStartTime) / 1000;
-    \\    reloadTimer.textContent = elapsed.toFixed(1);
-    \\  }}, 100);
-    \\}}
-    \\function hideReloading() {{
-    \\  const reloadIndicator = document.getElementById("reload-indicator");
-    \\  const reloadTimer = document.getElementById("reload-timer");
-    \\  if (!reloadIndicator) return;
-    \\  if (reloadStartTime && reloadTimer) {{
-    \\    const elapsed = (performance.now() - reloadStartTime) / 1000;
-    \\    reloadTimer.textContent = elapsed.toFixed(2);
-    \\  }}
-    \\  clearInterval(reloadTimerInterval);
-    \\  reloadTimerInterval = null;
-    \\  reloadStartTime = null;
-    \\  setTimeout(() => {{
-    \\    reloadIndicator.classList.remove("visible");
-    \\  }}, 300);
-    \\}}
-    \\socket.onmessage = async function (event) {{
-    \\  if (event.data === "reloading") {{ showReloading(); return; }}
-    \\  if (event.data === "refresh") {{
-    \\    const rootElement = document.getElementById("contents");
-    \\    if (rootElement) rootElement.innerHTML = "";
-    \\    window.location.reload();
-    \\  }}
-    \\  hideReloading();
-    \\}};
-    \\socket.onerror = function (error) {{ console.error("WebSocket error:", error); }};
-    \\socket.onclose = function (event) {{ console.log("WebSocket connection closed:", event.code, event.reason); }};
-    \\</script>
-    \\  <div id="reload-indicator" class="reload-indicator">
-    \\    <div class="reload-spinner"></div>
-    \\    <span>Reloading... <span id="reload-timer">0.0</span>s</span>
-    \\  </div>
-;
-
-const hardcoded_dev_ws_url = "ws://localhost:5173";
-
-fn shouldPatchDevWebSocketScript(path: []const u8) bool {
-    return !release_mode and
-        (std.mem.endsWith(u8, path, "bundle.min.js") or
-            std.mem.endsWith(u8, path, "wasi_obj.js") or
-            std.mem.endsWith(u8, path, "wasi_obj_1.js"));
-}
-
-fn patchDevWebSocketPort(gpa: std.mem.Allocator, content: []const u8) !?[]u8 {
-    if (std.mem.indexOf(u8, content, hardcoded_dev_ws_url) == null) return null;
-
-    const dynamic_ws_url = try std.fmt.allocPrint(gpa, "ws://localhost:{d}", .{watcher_ws_port_global});
-
-    const patched_len = std.mem.replacementSize(u8, content, hardcoded_dev_ws_url, dynamic_ws_url);
-    const patched = try gpa.alloc(u8, patched_len);
-    _ = std.mem.replace(u8, content, hardcoded_dev_ws_url, dynamic_ws_url, patched);
-    return patched;
-}
 
 fn sendDevContent(gpa: std.mem.Allocator, ctx: *Reverb.Context, content_type: []const u8, payload: []const u8) !void {
     // Client.write can retain a pending slice after this handler returns, so
@@ -1662,6 +1585,7 @@ fn sendDevContent(gpa: std.mem.Allocator, ctx: *Reverb.Context, content_type: []
         gpa,
         "HTTP/1.1 200 OK\r\n" ++
             "Vary: Origin\r\n" ++
+            "Cache-Control: no-store\r\n" ++
             "Content-Type: {s}\r\n" ++
             "Content-Length: {d}\r\n\r\n" ++
             "{s}",
@@ -1810,82 +1734,36 @@ fn handleRequest(ctx: *Reverb.Context) !void {
         };
     };
 
-    if (shouldPatchDevWebSocketScript(path)) {
-        defer file.close(main_init.io);
-        var read_buf: [1024 * 1024]u8 = undefined;
-        var file_reader = file.reader(main_init.io, &read_buf);
-        const content = file_reader.interface.allocRemaining(ra, .limited(4 * 1024 * 1024)) catch {
-            try ctx.ERROR(500, "Failed to read script");
-            return;
-        };
-
-        const patched_content = try patchDevWebSocketPort(ra, content);
-        const payload = patched_content orelse content;
-
-        try sendDevContent(ra, ctx, "application/javascript", payload);
-        return;
-    }
-
-    // Inject dev WebSocket script into template.html in non-release mode
+    // The page has to know which build it is, so metal can tell it of others.
     if (!release_mode and std.mem.endsWith(u8, path, "/template.html")) {
         defer file.close(main_init.io);
-        var read_buf: [1024 * 1024]u8 = undefined;
+        var read_buf: [64 * 1024]u8 = undefined;
         var file_reader = file.reader(main_init.io, &read_buf);
         const content = file_reader.interface.allocRemaining(ra, .limited(1024 * 1024)) catch {
             try ctx.ERROR(500, "Failed to read template");
             return;
         };
-
-        const script = std.fmt.allocPrint(ra, dev_ws_script_template, .{watcher_ws_port_global}) catch {
-            try ctx.ERROR(500, "Failed to format script");
-            return;
-        };
-
         // Not freed on the way out: the arena holds these until this thread
         // starts its next request, which is after reverb has written them.
-        if (std.mem.indexOf(u8, content, "</body>")) |body_pos| {
-            const injected = std.fmt.allocPrint(ra, "{s}{s}\n  {s}", .{
-                content[0..body_pos],
-                script,
-                content[body_pos..],
-            }) catch {
-                try ctx.ERROR(500, "Failed to inject script");
-                return;
-            };
-            try ctx.HTML(injected);
-        } else {
-            const injected = std.fmt.allocPrint(ra, "{s}{s}", .{ content, script }) catch {
-                try ctx.ERROR(500, "Failed to inject script");
-                return;
-            };
-            try ctx.HTML(injected);
-        }
+        const page = dev_reload.inject(ra, content) catch {
+            try ctx.ERROR(500, "Failed to add the reload script");
+            return;
+        };
+        try sendDevContent(ra, ctx, "text/html; charset=utf-8", page);
         return;
     }
 
     try ctx.FILE(file);
 }
-var dev_current_ws: ?*Reverb.WebSocket = null;
 
-fn onConnection(ws: *Reverb.WebSocket, _: *Reverb.Context) !void {
-    dev_current_ws = ws;
-    try ws.sendText("connected");
-}
+fn onConnection(_: *Reverb.WebSocket, _: *Reverb.Context) !void {}
 
-fn onMessage(_: *Reverb.WebSocket, message: Reverb.WebSocket.Message, _: *Reverb.Context) !void {
-    switch (message) {
-        .Text => |text| std.debug.print("Text: {s}\n", .{text}),
-        .Close => dev_current_ws = null,
-        else => {},
-    }
-}
-
-fn sendDevWsText(message: []const u8) void {
-    if (dev_current_ws) |ws| {
-        ws.sendText(message) catch {
-            dev_current_ws = null;
-        };
-    }
+/// Any text is the page's question.
+fn onMessage(ws: *Reverb.WebSocket, message: Reverb.WebSocket.Message, _: *Reverb.Context) !void {
+    if (message != .Text) return;
+    var buffer: [64]u8 = undefined;
+    // Its tab may just have closed.
+    ws.sendTextUncompressed(dev_reload.answer(&buffer)) catch {};
 }
 
 /// Interface the dev server binds to unless `--host` or metal.zon says otherwise.
@@ -2247,9 +2125,6 @@ fn run() !u8 {
 
             MetalUI.printServerBanner(framework, effective_port, run_options);
 
-            // The dev reload WebSocket rides on the same Reverb server as HTTP.
-            watcher_ws_port_global = effective_port;
-
             const metal_config: MetalConfigMod.MetalConfig = if (loaded_cfg) |lc| lc.config else .{};
             const build_zig = std.Io.Dir.cwd().readFileAlloc(main_init.io, "build.zig", allocator, .limited(1024 * 1024)) catch "";
             defer allocator.free(build_zig);
@@ -2267,6 +2142,9 @@ fn run() !u8 {
                 runBuild(run_options) catch return ExitCode.failure;
             }
 
+            // The pages' questions come in over the same server as HTTP.
+            dev_reload.start(quick);
+
             // Start HTTP + WebSocket server in a background thread
             const server_thread = try std.Thread.spawn(.{}, initServer, .{ host, effective_port, local_allocator1 });
             server_thread.detach();
@@ -2283,7 +2161,7 @@ fn run() !u8 {
                 .enable_keyboard_shortcuts = true,
                 .process_environ = main_init.minimal.environ,
                 .start_websocket_server = false,
-                .notify_websocket = sendDevWsText,
+                .notify_websocket = dev_reload.tell,
                 .make_command = metal_config.build_command orelse default_build_command,
                 .quick_build = quick,
                 // Otherwise it was built above; the watcher prints "ready".
