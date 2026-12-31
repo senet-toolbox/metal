@@ -3,11 +3,16 @@
 This file exists so a fresh session starts informed instead of re-deriving.
 **Start with "Current task" below**; the rest is durable background.
 
-## Current task (2026-12-29): release metal 3.1.0, new apps on vapor 4.3.0
+## Current task (2026-12-31): release metal 3.2.0, new apps on vapor 4.4.0
 
-Both need Zig 0.17. `vapor_ref` is `v4.3.0` and `build.zig.zon` is **3.1.0**.
-Vapor's tag has to be on GitHub first; ask before pushing metal's `v3.1.0`.
+Both need Zig 0.17. `vapor_ref` is `v4.4.0` and `build.zig.zon` is **3.2.0**.
+Vapor's tag has to be on GitHub first; ask before pushing metal's `v3.2.0`.
 The last metal for Zig 0.16 is 2.2.1.
+
+`src/mac_release.zig` is `metal vapor release --mac`: it signs the app, has
+Apple approve it and makes a zip. It needs a vapor with `-Dmac-sign` (4.4.0),
+which it finds out from `zig build --help`. Tried for real with ryven; an app
+that Apple refuses has not been seen yet.
 
 `src/dev_reload.zig` and `.js` reload pages after a build. The page asks, from
 a Web Worker, which build is the last one: hidden tabs' own timers nearly stop,
