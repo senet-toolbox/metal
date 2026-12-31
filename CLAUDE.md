@@ -3,13 +3,13 @@
 This file exists so a fresh session starts informed instead of re-deriving.
 **Start with "Current task" below**; the rest is durable background.
 
-## Current task (2026-12-31): release metal 3.2.0, new apps on vapor 4.4.0
+## Current task (2026-12-31): release metal 3.3.0, new apps on vapor 4.5.0
 
-Both need Zig 0.17. `vapor_ref` is `v4.4.0` and `build.zig.zon` is **3.2.0**.
-Vapor's tag has to be on GitHub first; ask before pushing metal's `v3.2.0`.
+Both need Zig 0.17. `vapor_ref` is `v4.5.0` and `build.zig.zon` is **3.3.0**.
+Vapor's tag has to be on GitHub first; ask before pushing metal's `v3.3.0`.
 The last metal for Zig 0.16 is 2.2.1.
 
-`src/build_progress.zig` (after 3.2.0, not released) is the line every build
+`src/build_progress.zig` (since 3.3.0) is the line every build
 shows: the time, Zig's steps, what compiles. Zig 0.17 draws its steps only on
 a terminal, and `ZIG_PROGRESS` does not get past `zig build`, so Zig gets a
 terminal of its own and metal reads its drawings. If Zig draws differently one
