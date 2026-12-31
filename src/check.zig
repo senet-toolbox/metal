@@ -24,6 +24,7 @@ const builtin = @import("builtin");
 const modules = .{
     @import("Time.zig"),
     @import("ansi-escape.zig"),
+    @import("build_progress.zig"),
     @import("check.zig"),
     @import("file_contents.zig"),
     @import("fs_watcher.zig"),

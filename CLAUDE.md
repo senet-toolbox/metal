@@ -9,6 +9,13 @@ Both need Zig 0.17. `vapor_ref` is `v4.4.0` and `build.zig.zon` is **3.2.0**.
 Vapor's tag has to be on GitHub first; ask before pushing metal's `v3.2.0`.
 The last metal for Zig 0.16 is 2.2.1.
 
+`src/build_progress.zig` (after 3.2.0, not released) is the line every build
+shows: the time, Zig's steps, what compiles. Zig 0.17 draws its steps only on
+a terminal, and `ZIG_PROGRESS` does not get past `zig build`, so Zig gets a
+terminal of its own and metal reads its drawings. If Zig draws differently one
+day, the line still has the time. An app's own `build_command` that is not
+`zig build` keeps the real terminal and gets the time at the end.
+
 `src/mac_release.zig` is `metal vapor release --mac`: it signs the app, has
 Apple approve it and makes a zip. It needs a vapor with `-Dmac-sign` (4.4.0),
 which it finds out from `zig build --help`. Tried for real with ryven; an app

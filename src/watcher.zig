@@ -12,6 +12,7 @@ const fs_watcher = @import("fs_watcher.zig");
 const Time = @import("Time.zig");
 const posix = @import("posix.zig");
 const quick_build = @import("quick_build.zig");
+const build_progress = @import("build_progress.zig");
 
 pub const Config = struct {
     watch_paths: []const []const u8 = &.{"src"},
@@ -75,11 +76,13 @@ const WatchContext = struct {
     child_process: ?std.process.Child = null,
     /// Whether the app was started before, so a window opens in front once.
     started_before: bool = false,
-    is_first_build: bool = true,
     /// `findInstalledExe` explains a miss once, not after every rebuild.
     warned_about_exe: bool = false,
     input_state: *InputState,
     quick: ?quick_build.QuickBuild = null,
+    /// When the file was saved that Zig is about to build in, in milliseconds.
+    /// 0 when there is none. Zig itself says late that it has begun.
+    saved_at: std.atomic.Value(i64) = .init(0),
     threaded: std.Io.Threaded = undefined,
     io: std.Io = undefined,
 
@@ -149,28 +152,29 @@ const WatchContext = struct {
         }
     }
 
-    fn printBuildDiagnostics(_: *WatchContext, stdout: []const u8, stderr: []const u8) void {
-        const trimmed_stderr = std.mem.trim(u8, stderr, "\r\n");
-        const trimmed_stdout = std.mem.trim(u8, stdout, "\r\n");
+    fn sinceSaved(self: *WatchContext) ?build_progress.Duration {
+        const saved_at = self.saved_at.swap(0, .acq_rel);
+        return if (saved_at == 0) null else .{ .ms = Time.milliTimestamp() - saved_at };
+    }
 
-        if (trimmed_stderr.len == 0 and trimmed_stdout.len == 0) return;
+    fn printBuilding() void {
+        std.debug.print("{s}Building...{s}\n", .{ ui.Ansi.dim, ui.Ansi.reset });
+    }
 
-        std.debug.print("\n", .{});
-        if (trimmed_stderr.len > 0) {
-            std.debug.print("{s}stderr:{s}\n{s}\n", .{ ui.Ansi.dim, ui.Ansi.reset, trimmed_stderr });
-        }
-        if (trimmed_stdout.len > 0) {
-            if (trimmed_stderr.len > 0) std.debug.print("\n", .{});
-            std.debug.print("{s}stdout:{s}\n{s}\n", .{ ui.Ansi.dim, ui.Ansi.reset, trimmed_stdout });
-        }
-        std.debug.print("\n", .{});
+    fn printEnd(ok: bool, took: ?build_progress.Duration) void {
+        const color = if (ok) ui.Ansi.bright_green else ui.Ansi.bright_red;
+        const what = if (ok) "✓ Built" else "✗ Build failed";
+        if (took) |duration| {
+            const word = if (ok) "in" else "after";
+            std.debug.print("{s}{s}{s} {s} {f}\n", .{ color, what, ui.Ansi.reset, word, duration });
+        } else std.debug.print("{s}{s}{s}\n", .{ color, what, ui.Ansi.reset });
     }
 
     /// Starts Zig, again if it was running, and waits for its first build.
     fn startQuickBuild(self: *WatchContext) !void {
         const quick = &self.quick.?;
         const before = quick.reported.load(.acquire);
-        std.debug.print("{s}Building...{s}\n", .{ ui.Ansi.dim, ui.Ansi.reset });
+        if (!quick.live) printBuilding();
         self.sendWebSocketText("reloading");
         try quick.start();
         while (quick.reported.load(.acquire) == before) Time.sleep(10 * std.time.ns_per_ms);
@@ -185,11 +189,11 @@ const WatchContext = struct {
         };
         if (output.len > 0) std.debug.print("\n{s}\n\n", .{output});
         if (event == .built and event.built.ok) {
-            std.debug.print("{s}✓ Built{s}\n", .{ ui.Ansi.bright_green, ui.Ansi.reset });
+            printEnd(true, self.sinceSaved() orelse event.built.took);
             self.sendWebSocketText("refresh");
             return;
         }
-        std.debug.print("{s}✗ Build failed{s}\n", .{ ui.Ansi.bright_red, ui.Ansi.reset });
+        printEnd(false, self.sinceSaved() orelse if (event == .built) event.built.took else null);
         self.sendWebSocketText("failed");
     }
 
@@ -211,102 +215,19 @@ const WatchContext = struct {
         // give up its port.
         if (!self.config.mac_window) try self.killCurrentProcess();
 
-        // Notify WebSocket clients that we're reloading
-        // try reloading();
         self.sendWebSocketText("reloading");
 
-        // Keep the primary CLI banner visible; don't redraw/clear on first watcher build.
-        if (self.is_first_build) {
-            self.is_first_build = false;
-        }
+        const live = build_progress.isZigBuild(self.config.make_command);
+        if (!live or !build_progress.isLive()) printBuilding();
+        const result = try build_progress.run(self.allocator, self.io, self.config.make_command, "Building", live);
+        printEnd(result.ok, result.took);
+        if (!result.ok) return self.sendWebSocketText("failed");
+        self.sendWebSocketText("refresh");
 
-        // Initialize build display
-        var display = ui.BuildDisplay.init(self.allocator);
-        try display.start();
-
-        // Spawn the build process with HIDDEN output (no more LLVM spam!)
-        // var child = std.process.Child.init(self.config.make_command, self.allocator);
-        // child.stdout_behavior = .Pipe; // Hide stdout
-        // child.stderr_behavior = .Pipe; // Hide stderr (this hides LLVM output)
-
-        var child = try std.process.spawn(self.io, .{
-            .argv = self.config.make_command,
-        });
-
-        // try child.spawn();
-        proc_state.child_pid.store(child.id.?, .release);
-
-        // Simulate build phases while waiting
-        display.setPhase(.parsing);
-        //Time.sleep(300 * std.time.ns_per_ms);
-
-        display.setPhase(.analyzing);
-        //Time.sleep(300 * std.time.ns_per_ms);
-
-        display.setPhase(.codegen);
-
-        // Wait for build to complete
-        const result = child.wait(self.io) catch |err| {
-            proc_state.child_pid.store(0, .release);
-            return err;
-        };
-        proc_state.child_pid.store(0, .release);
-
-        // Check result and show appropriate message
-        switch (result) {
-            .exited => |code| {
-                if (code == 0) {
-                    display.setPhase(.complete);
-                    display.setProgress(1.0);
-                    Time.sleep(100 * std.time.ns_per_ms);
-                    display.success("Hot reload complete!");
-                    self.sendWebSocketText("refresh");
-
-                    // For backend frameworks and Mac apps: start the app
-                    // after a successful build (don't wait — it runs until
-                    // killed for the next one).
-                    try self.killCurrentProcess();
-                    self.startApp();
-                } else {
-                    self.sendWebSocketText("failed");
-                    // On failure, we might want to show the error
-                    // Read stderr to get the actual error message
-                    display.fail("Build failed - check your code");
-
-                    // Optionally show error output
-                    if (child.stderr) |stderr| {
-                        var err_buffer: [4096]u8 = undefined;
-                        var file_reader = stderr.reader(self.io, err_buffer[0..]);
-                        const err_output = file_reader.interface.allocRemaining(self.allocator, .limited(4096)) catch "";
-                        if (err_output.len > 0) {
-                            std.debug.print("\n{s}{s}Error Details:{s}\n", .{
-                                ui.Ansi.dim,
-                                ui.Ansi.bright_red,
-                                ui.Ansi.reset,
-                            });
-                            // Show first few lines of error
-                            var lines = std.mem.splitScalar(u8, err_output, '\n');
-                            var count: usize = 0;
-                            while (lines.next()) |line| {
-                                if (count >= 5) {
-                                    std.debug.print("{s}  ... (more errors){s}\n", .{ ui.Ansi.dim, ui.Ansi.reset });
-                                    break;
-                                }
-                                if (line.len > 0) {
-                                    std.debug.print("  {s}{s}{s}\n", .{ ui.Ansi.dim, line, ui.Ansi.reset });
-                                    count += 1;
-                                }
-                            }
-                            std.debug.print("\n", .{});
-                        }
-                    }
-                }
-            },
-            else => {
-                self.sendWebSocketText("failed");
-                display.fail("Build interrupted");
-            },
-        }
+        // For backend frameworks and Mac apps: start the app after a
+        // successful build. It runs until it is killed for the next one.
+        try self.killCurrentProcess();
+        self.startApp();
     }
 
     fn scanForChanges(self: *WatchContext) !?[]const u8 {
@@ -354,91 +275,6 @@ const WatchContext = struct {
 
         return first_changed_path;
     }
-
-    // fn buildAndRun(self: *WatchContext) !void {
-    //     const output_limit = 1024 * 1024;
-    //
-    //     try self.killCurrentProcess();
-    //
-    //     // Notify WebSocket clients that we're reloading
-    //     self.sendWebSocketText("reloading");
-    //
-    //     // Keep the primary CLI banner visible; don't redraw/clear on first watcher build.
-    //     if (self.is_first_build) {
-    //         self.is_first_build = false;
-    //     }
-    //
-    //     // Initialize build display
-    //     var display = ui.BuildDisplay.init(self.allocator);
-    //     try display.start();
-    //     errdefer display.stop();
-    //
-    //     var child = try std.process.spawn(self.io, .{
-    //         .argv = self.config.make_command,
-    //         .stdin = .ignore,
-    //         .stdout = .pipe,
-    //         .stderr = .pipe,
-    //     });
-    //
-    //     proc_state.child_pid.store(child.id.?, .release);
-    //     defer proc_state.child_pid.store(0, .release);
-    //
-    //     var multi_reader_buffer: std.Io.File.MultiReader.Buffer(2) = undefined;
-    //     var multi_reader: std.Io.File.MultiReader = undefined;
-    //     multi_reader.init(self.allocator, self.io, multi_reader_buffer.toStreams(), &.{ child.stdout.?, child.stderr.? });
-    //     defer multi_reader.deinit();
-    //
-    //     const stdout_reader = multi_reader.reader(0);
-    //     const stderr_reader = multi_reader.reader(1);
-    //
-    //     // Simulate build phases while waiting
-    //     display.setPhase(.parsing);
-    //     //Time.sleep(300 * std.time.ns_per_ms);
-    //
-    //     display.setPhase(.analyzing);
-    //     //Time.sleep(300 * std.time.ns_per_ms);
-    //
-    //     display.setPhase(.codegen);
-    //
-    //     while (multi_reader.fill(4096, .none)) |_| {
-    //         if (stdout_reader.buffered().len > output_limit or stderr_reader.buffered().len > output_limit) {
-    //             child.kill(self.io);
-    //             display.fail("Build output exceeded 1 MiB");
-    //             return;
-    //         }
-    //     } else |err| switch (err) {
-    //         error.EndOfStream => {},
-    //         else => return err,
-    //     }
-    //
-    //     try multi_reader.checkAnyError();
-    //
-    //     const result = try child.wait(self.io);
-    //     const stdout_output = try multi_reader.toOwnedSlice(0);
-    //     defer self.allocator.free(stdout_output);
-    //     const stderr_output = try multi_reader.toOwnedSlice(1);
-    //     defer self.allocator.free(stderr_output);
-    //
-    //     // Check result and show appropriate message
-    //     switch (result) {
-    //         .exited => |code| {
-    //             if (code == 0) {
-    //                 display.setPhase(.complete);
-    //                 display.setProgress(1.0);
-    //                 Time.sleep(100 * std.time.ns_per_ms);
-    //                 display.success("Hot reload complete!");
-    //                 self.sendWebSocketText("refresh");
-    //             } else {
-    //                 display.fail("Build failed");
-    //                 self.printBuildDiagnostics(stdout_output, stderr_output);
-    //             }
-    //         },
-    //         else => {
-    //             display.fail("Build interrupted");
-    //             self.printBuildDiagnostics(stdout_output, stderr_output);
-    //         },
-    //     }
-    // }
 
     /// Starts the app's own server. A failure is reported and the watcher
     /// carries on, so the next save can fix whatever stopped it.
@@ -659,6 +495,7 @@ fn watchFiles(self: *WatchContext) !void {
         .gpa = self.allocator,
         .io = self.io,
         .color = ui.Ansi.enabled,
+        .live = build_progress.isLive(),
         .context = self,
         .report = WatchContext.onQuickBuild,
     };
@@ -734,8 +571,8 @@ fn watchFiles(self: *WatchContext) !void {
 
         if (requested.reload) {
             std.debug.print(
-                "{s}Manual reload requested{s}\n",
-                .{ ui.Ansi.bright_cyan, ui.Ansi.reset },
+                "{s}{s}Manual reload requested{s}\n",
+                .{ ui.Ansi.clear_line, ui.Ansi.bright_cyan, ui.Ansi.reset },
             );
             try self.buildAndRun();
             std.debug.print("{s}Watching for changes...{s}\n", .{ ui.Ansi.dim, ui.Ansi.reset });
@@ -787,6 +624,10 @@ fn watchFiles(self: *WatchContext) !void {
             build_files_time = build_files_now;
             if (changed) |changed_path| {
                 ui.fileChanged(changed_path);
+                // Now, if a file came from elsewhere with an old date.
+                const now = Time.milliTimestamp();
+                const saved: i64 = @intCast(@divTrunc(self.last_mod_times.get(changed_path) orelse 0, std.time.ns_per_ms));
+                self.saved_at.store(if (saved > now - 2000 and saved <= now) saved else now, .release);
                 if (!std.mem.endsWith(u8, changed_path, ".zig")) pending = .{
                     .since = Time.milliTimestamp(),
                     .reported = quick.reported.load(.acquire),
@@ -800,6 +641,7 @@ fn watchFiles(self: *WatchContext) !void {
                 } else if (Time.milliTimestamp() - file.since > 500) {
                     // Not part of the program: the page may load it itself.
                     pending = null;
+                    self.saved_at.store(0, .release);
                     self.sendWebSocketText("refresh");
                 }
             }

@@ -9,6 +9,7 @@ const dev_reload = @import("dev_reload.zig");
 const MetalUI = @import("metal_ui.zig");
 const SpinnerUI = @import("spinner.zig");
 const TechyUI = @import("techy_spinner.zig");
+const build_progress = @import("build_progress.zig");
 const builtin = @import("builtin");
 const MetalConfigMod = @import("metal_config.zig");
 const QuickBuild = @import("quick_build.zig");
@@ -568,6 +569,15 @@ fn callCommand(cmd: []const []const u8) !void {
     }
 }
 
+/// Runs a build, showing its steps and the time, and says how long it took.
+/// `error.CommandFailed` after its errors were shown.
+fn runTimed(cmd: []const []const u8, live: bool) !void {
+    const result = try build_progress.run(allocator, main_init.io, cmd, "Building", live);
+    if (!result.ok) return error.CommandFailed;
+    var buffer: [48]u8 = undefined;
+    MetalUI.printSuccess("Built", std.mem.print(&buffer, "in {f}", .{result.took}) catch unreachable);
+}
+
 fn runReleaseStage(
     step: usize,
     total_steps: usize,
@@ -575,23 +585,15 @@ fn runReleaseStage(
     success_label: []const u8,
     cmd: []const []const u8,
 ) !void {
-    var msg_buf: [192]u8 = undefined;
-    const spinner_msg = try std.fmt.bufPrint(&msg_buf, "[{d}/{d}] {s}", .{
-        step,
-        total_steps,
-        stage_label,
-    });
-
-    var stage_spinner = SpinnerUI.Spinner.init(.braille, spinner_msg);
-    _ = stage_spinner.withColor(SpinnerUI.Color.bright_cyan);
-    try stage_spinner.start();
-
-    callCommand(cmd) catch |err| {
-        stage_spinner.fail(stage_label);
-        return err;
-    };
-
-    stage_spinner.success(success_label);
+    var label_buffer: [192]u8 = undefined;
+    const label = try std.mem.print(&label_buffer, "[{d}/{d}] {s}", .{ step, total_steps, stage_label });
+    if (!build_progress.isLive()) std.debug.print("{s}\n", .{label});
+    const result = try build_progress.run(allocator, main_init.io, cmd, label, true);
+    if (!result.ok) {
+        std.debug.print("{s}✗{s} {s}, after {f}\n", .{ Ansi.bright_red, Ansi.reset, stage_label, result.took });
+        return error.CommandFailed;
+    }
+    std.debug.print("{s}✓{s} {s}, {f}\n", .{ Ansi.bright_green, Ansi.reset, success_label, result.took });
 }
 
 const TemplateFile = struct {
@@ -1325,7 +1327,7 @@ fn runBuild(opts: RunOptions) !void {
 
     if (!opts.release) {
         MetalUI.printStep("Building", "debug");
-        callCommand(cmd_buf[0..cmd_len]) catch {
+        return runTimed(cmd_buf[0..cmd_len], true) catch {
             MetalUI.printError("Build failed", "see errors above\n");
             return error.CommandFailed;
         };
@@ -2140,7 +2142,7 @@ fn run() !u8 {
             // watcher's: it goes on after a mistake, too.
             if (metal_config.build_command) |build_command| {
                 MetalUI.printStep("Building", "with build_command from metal.zon");
-                callCommand(build_command) catch {
+                runTimed(build_command, build_progress.isZigBuild(build_command)) catch {
                     MetalUI.printError("Build failed", "see errors above\n");
                     return ExitCode.failure;
                 };
@@ -2180,6 +2182,8 @@ fn run() !u8 {
         },
 
         .release, .build => {
+            // Ctrl-C ends the build too, and brings the cursor back.
+            proc_state.install();
             const run_args = if (args.len > 3) args[3..] else args[0..0];
             var run_options = parseRunOptions(run_args);
 
@@ -2206,11 +2210,11 @@ fn run() !u8 {
                     return if (made) ExitCode.ok else ExitCode.failure;
                 }
                 MetalUI.printStep("Building", if (run_options.release) "Mac app, release" else "Mac app, debug");
-                callCommand(macBuildCommand(run_options.release)) catch {
+                runTimed(macBuildCommand(run_options.release), true) catch {
                     MetalUI.printError("Build failed", "see errors above");
                     return ExitCode.failure;
                 };
-                MetalUI.printSuccess("Built", mac_exe_dir);
+                MetalUI.printSuccess("Output", mac_exe_dir);
                 return ExitCode.ok;
             }
 

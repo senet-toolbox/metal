@@ -355,201 +355,6 @@ pub const SpinnerStyle = enum {
 };
 
 // ═══════════════════════════════════════════════════════════════════════════════
-//  Build Progress Display - Hides LLVM output, shows techy progress
-// ═══════════════════════════════════════════════════════════════════════════════
-
-pub const BuildDisplay = struct {
-    allocator: std.mem.Allocator,
-    running: bool = false,
-    thread: ?std.Thread = null,
-    start_time: i64 = 0,
-    phase: Phase = .initializing,
-    progress: f32 = 0.0,
-    current_file: []const u8 = "",
-    files_compiled: usize = 0,
-    total_files: usize = 0,
-
-    pub const Phase = enum {
-        initializing,
-        parsing,
-        analyzing,
-        codegen,
-        linking,
-        optimizing,
-        complete,
-        failed,
-
-        pub fn toString(self: Phase) []const u8 {
-            return switch (self) {
-                .initializing => "Initializing",
-                .parsing => "Parsing AST",
-                .analyzing => "Semantic Analysis",
-                .codegen => "Code Generation",
-                .linking => "Linking",
-                .optimizing => "Optimizing",
-                .complete => "Complete",
-                .failed => "Failed",
-            };
-        }
-
-        pub fn icon(self: Phase) []const u8 {
-            return switch (self) {
-                .initializing => "⚡",
-                .parsing => "📖",
-                .analyzing => "🔍",
-                .codegen => "⚙️ ",
-                .linking => "🔗",
-                .optimizing => "🚀",
-                .complete => "✓",
-                .failed => "✗",
-            };
-        }
-    };
-
-    const Self = @This();
-
-    pub fn init(allocator: std.mem.Allocator) Self {
-        return .{
-            .allocator = allocator,
-        };
-    }
-
-    pub fn start(self: *Self) !void {
-        self.running = true;
-        self.start_time = Time.milliTimestamp();
-        std.debug.print("{s}", .{Ansi.hide_cursor});
-        self.thread = try std.Thread.spawn(.{}, renderLoop, .{self});
-    }
-
-    pub fn setPhase(self: *Self, phase: Phase) void {
-        self.phase = phase;
-    }
-
-    pub fn setProgress(self: *Self, progress: f32) void {
-        self.progress = progress;
-    }
-
-    pub fn setFile(self: *Self, file: []const u8) void {
-        self.current_file = file;
-    }
-
-    pub fn incrementFiles(self: *Self) void {
-        self.files_compiled += 1;
-    }
-
-    pub fn stop(self: *Self) void {
-        self.running = false;
-        if (self.thread) |t| {
-            t.join();
-        }
-        std.debug.print("{s}{s}{s}", .{ Ansi.clear_line, Ansi.move_start, Ansi.show_cursor });
-    }
-
-    pub fn success(self: *Self, _: []const u8) void {
-        self.phase = .complete;
-        self.stop();
-        // const elapsed = Time.milliTimestamp() - self.start_time;
-        // const elapsed_secs = @as(f64, @floatFromInt(elapsed)) / 1000.0;
-
-        // std.debug.print("\n", .{});
-        // printBox("Build Complete", msg, elapsed_secs, true);
-    }
-
-    pub fn fail(self: *Self, msg: []const u8) void {
-        self.phase = .failed;
-        self.stop();
-        const elapsed = Time.milliTimestamp() - self.start_time;
-        const elapsed_secs = @as(f64, @floatFromInt(elapsed)) / 1000.0;
-
-        std.debug.print("\n", .{});
-        printBox("Build Failed", msg, elapsed_secs, false);
-    }
-
-    fn renderLoop(self: *Self) void {
-        const spinner_frames = SpinnerStyle.dots2.frames();
-        var frame: usize = 0;
-
-        // Gradient colors for the progress bar
-        const gradient = [_][]const u8{
-            "\x1b[38;5;39m", // Blue
-            "\x1b[38;5;38m",
-            "\x1b[38;5;44m",
-            "\x1b[38;5;43m",
-            "\x1b[38;5;49m", // Cyan
-            "\x1b[38;5;48m",
-            "\x1b[38;5;84m",
-            "\x1b[38;5;83m",
-            "\x1b[38;5;118m", // Green
-        };
-
-        while (self.running) {
-            const elapsed = Time.milliTimestamp() - self.start_time;
-            const elapsed_secs = @as(f64, @floatFromInt(elapsed)) / 1000.0;
-
-            // Auto-increment progress based on time for visual feedback
-            const auto_progress = @min(0.95, elapsed_secs / 10.0); // Max 95% over 10 seconds
-            const display_progress = @max(self.progress, @as(f32, @floatCast(auto_progress)));
-
-            // Clear and render
-            std.debug.print("{s}{s}", .{ Ansi.move_start, Ansi.clear_line });
-
-            // Spinner
-            const spinner = spinner_frames[frame % spinner_frames.len];
-            const color_idx = frame % gradient.len;
-
-            // Build the display
-            std.debug.print("{s}{s}{s}{s} ", .{
-                Ansi.paint(gradient[color_idx]),
-                Ansi.bold,
-                spinner,
-                Ansi.reset,
-            });
-
-            // Phase info
-            std.debug.print("{s}{s}{s} {s}{s}{s} ", .{
-                Ansi.bold,
-                Ansi.bright_white,
-                self.phase.icon(),
-                self.phase.toString(),
-                Ansi.reset,
-                Ansi.dim,
-            });
-
-            // Progress bar
-            const bar_width: usize = 20;
-            const filled = @as(usize, @intFromFloat(display_progress * @as(f32, @floatFromInt(bar_width))));
-            const empty = bar_width - filled;
-
-            std.debug.print("{s}[", .{Ansi.dim});
-
-            // Filled portion with gradient
-            for (0..filled) |i| {
-                const grad_idx = (i * gradient.len) / bar_width;
-                std.debug.print("{s}━", .{Ansi.paint(gradient[grad_idx])});
-            }
-
-            // Empty portion
-            std.debug.print("{s}", .{Ansi.bright_black});
-            for (0..empty) |_| {
-                std.debug.print("─", .{});
-            }
-
-            std.debug.print("{s}]{s} ", .{ Ansi.dim, Ansi.reset });
-
-            // Percentage
-            const percent: u8 = @intFromFloat(display_progress * 100);
-            std.debug.print("{s}{d:>3}%{s} ", .{ Ansi.bright_cyan, percent, Ansi.reset });
-
-            // Time
-            std.debug.print("{s}{d:.1}s{s}", .{ Ansi.dim, elapsed_secs, Ansi.reset });
-
-            frame +%= 1;
-            Time.sleep(80 * Time.ns_per_ms);
-        }
-    }
-};
-
-// ═══════════════════════════════════════════════════════════════════════════════
 //  Startup Animation - Shows before build begins
 // ═══════════════════════════════════════════════════════════════════════════════
 
@@ -844,7 +649,9 @@ pub fn err(message: []const u8) void {
 }
 
 pub fn fileChanged(path: []const u8) void {
-    std.debug.print("{s}{s}📁{s} {s}{s}{s}\n", .{
+    // A build may have drawn its progress on this line.
+    std.debug.print("{s}{s}{s}📁{s} {s}{s}{s}\n", .{
+        Ansi.clear_line,
         Ansi.bold,
         Ansi.bright_blue,
         Ansi.reset,
@@ -859,28 +666,8 @@ pub fn fileChanged(path: []const u8) void {
 // ═══════════════════════════════════════════════════════════════════════════════
 
 pub fn demo() !void {
-    const allocator = std.heap.page_allocator;
-
     // Show startup sequence
     showStartupSequence("my-vapor-app");
-
-    // Demonstrate build display
-    var display = BuildDisplay.init(allocator);
-    try display.start();
-
-    display.setPhase(.parsing);
-    Time.sleep(1000 * Time.ns_per_ms);
-
-    display.setPhase(.analyzing);
-    Time.sleep(1000 * Time.ns_per_ms);
-
-    display.setPhase(.codegen);
-    Time.sleep(1500 * Time.ns_per_ms);
-
-    display.setPhase(.linking);
-    Time.sleep(500 * Time.ns_per_ms);
-
-    display.success("All modules compiled");
 
     // Show server ready
     serverReady(5173);

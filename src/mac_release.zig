@@ -9,6 +9,7 @@
 
 const std = @import("std");
 const MetalUI = @import("metal_ui.zig");
+const build_progress = @import("build_progress.zig");
 
 const Ansi = MetalUI.Ansi;
 const Allocator = std.mem.Allocator;
@@ -146,7 +147,11 @@ const Release = struct {
 
         MetalUI.printStep("Notarizing", "Apple checks the app, which usually takes some minutes");
         const profile = self.options.notary_profile;
+        var wait: build_progress.Wait = .{ .label = "Waiting for Apple" };
+        wait.start();
+        defer wait.stop();
         const sent = try self.call(&.{ "xcrun", "notarytool", "submit", zip, "--keychain-profile", profile, "--wait", "--output-format", "json" });
+        wait.stop();
         const answer = std.json.parseFromSliceLeaky(Answer, self.arena, sent.stdout, .{ .ignore_unknown_fields = true }) catch {
             MetalUI.printError("Could not send the app to Apple", std.mem.trim(u8, if (sent.stderr.len > 0) sent.stderr else sent.stdout, " \r\n"));
             return false;
@@ -214,8 +219,12 @@ const Release = struct {
 
     /// Runs a build, which shows its own progress and errors.
     fn show(self: Release, argv: []const []const u8) !bool {
-        var child = try std.process.spawn(self.io, .{ .argv = argv });
-        if (succeeded(try child.wait(self.io))) return true;
+        const result = try build_progress.run(self.arena, self.io, argv, "Building", true);
+        if (result.ok) {
+            var buffer: [48]u8 = undefined;
+            MetalUI.printSuccess("Compiled", std.mem.print(&buffer, "in {f}", .{result.took}) catch unreachable);
+            return true;
+        }
         MetalUI.printError("Build failed", "see errors above");
         return false;
     }

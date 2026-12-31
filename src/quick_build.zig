@@ -7,6 +7,8 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const proc_state = @import("proc_state.zig");
+const build_progress = @import("build_progress.zig");
+const Time = @import("Time.zig");
 
 /// What vapor's `addDevOption` in an app's build.zig understands.
 const command = [_][]const u8{ "zig", "build", "-Ddev", "-fincremental", "--watch", "--summary", "line", "--color" };
@@ -21,6 +23,8 @@ pub const Result = struct {
     ok: bool,
     /// What Zig printed, i.e. the errors. Valid until the next `Parser.next`.
     output: []const u8,
+    /// Null when it was over before Zig said that it had begun.
+    took: ?build_progress.Duration = null,
 };
 
 /// Cuts Zig's output into builds. Each ends with a line such as
@@ -81,11 +85,15 @@ pub const QuickBuild = struct {
     gpa: std.mem.Allocator,
     io: std.Io,
     color: bool,
+    /// Show the steps and the time while it builds.
+    live: bool = false,
     context: *anyopaque,
     /// Called from the thread that reads Zig's output.
     report: *const fn (context: *anyopaque, event: Event) void,
 
     child: std.process.Child = undefined,
+    /// Where Zig's output comes from: a terminal of its own, or a pipe.
+    terminal: ?build_progress.Terminal = null,
     reader: ?std.Thread = null,
     alive: std.atomic.Value(bool) = .init(false),
     /// `stop` ends Zig; that is not an event.
@@ -98,10 +106,14 @@ pub const QuickBuild = struct {
         self.stop();
         self.stopping.store(false, .release);
         const argv = command ++ [_][]const u8{if (self.color) "on" else "off"};
+        const terminal: ?build_progress.Terminal = if (self.live) build_progress.Terminal.open() catch null else null;
+        errdefer if (terminal) |one| build_progress.Terminal.close(one.outer);
+        defer if (terminal) |one| build_progress.Terminal.close(one.inner);
+        self.terminal = terminal;
         self.child = try std.process.spawn(self.io, .{
             .argv = &argv,
             .stdin = .ignore,
-            .stderr = .pipe,
+            .stderr = if (terminal) |one| .{ .file = one.file() } else .pipe,
             // Zig starts compilers that it does not take along when it is
             // killed. In a group of their own they all go at once.
             .pgid = if (builtin.os.tag == .windows) null else 0,
@@ -142,19 +154,39 @@ pub const QuickBuild = struct {
     fn readOutput(self: *QuickBuild) void {
         var parser: Parser = .{ .gpa = self.gpa };
         defer parser.deinit();
-        var buffer: [16 * 1024]u8 = undefined;
-        var stderr = self.child.stderr.?.reader(self.io, &buffer);
-        while (true) {
-            stderr.interface.fill(1) catch break;
-            const bytes = stderr.interface.buffered();
-            parser.feed(bytes) catch break;
-            stderr.interface.toss(bytes.len);
-            while (parser.next()) |result| self.tell(.{ .built = result });
+        if (builtin.os.tag == .windows) {
+            self.readPipe(&parser);
+        } else {
+            const fd = if (self.terminal) |one| one.outer else self.child.stderr.?.handle;
+            var monitor: build_progress.Monitor = .init(self.gpa, fd, self.terminal != null, "Building");
+            defer monitor.deinit();
+            while (monitor.next()) |text| {
+                parser.feed(text) catch break;
+                while (parser.next()) |result| {
+                    var built = result;
+                    if (monitor.screen.end(Time.milliTimestamp())) |ms| built.took = .{ .ms = ms };
+                    self.tell(.{ .built = built });
+                }
+            }
         }
         // Whatever Zig left running.
         self.kill();
         self.reap();
+        if (self.terminal) |one| build_progress.Terminal.close(one.outer);
+        self.terminal = null;
         self.tell(.{ .quit = parser.rest() });
+    }
+
+    fn readPipe(self: *QuickBuild, parser: *Parser) void {
+        var buffer: [16 * 1024]u8 = undefined;
+        var stderr = self.child.stderr.?.reader(self.io, &buffer);
+        while (true) {
+            stderr.interface.fill(1) catch return;
+            const bytes = stderr.interface.buffered();
+            parser.feed(bytes) catch return;
+            stderr.interface.toss(bytes.len);
+            while (parser.next()) |result| self.tell(.{ .built = result });
+        }
     }
 
     fn tell(self: *QuickBuild, event: Event) void {

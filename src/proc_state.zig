@@ -50,8 +50,9 @@ fn restoreTerminal() void {
         std.posix.tcsetattr(raw_mode_fd, .NOW, t) catch {};
     }
     // Show cursor + reset SGR + newline so the next prompt isn't glued to output.
+    // To stderr, where everything is drawn: stdout may be a file.
     const reset_seq: []const u8 = if (emit_escapes) "\x1b[?25h\x1b[0m\n" else "\n";
-    _ = std.c.write(1, reset_seq.ptr, reset_seq.len);
+    _ = std.c.write(2, reset_seq.ptr, reset_seq.len);
 }
 
 fn handler(_: std.posix.SIG) callconv(.c) void {

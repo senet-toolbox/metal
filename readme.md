@@ -141,6 +141,19 @@ note in the corner says when metal is building, when a build failed and the page
 still shows the last one that worked, and when metal is not running. The page
 reloads by itself once it is back.
 
+### While it builds
+
+Every build shows how long it has been running, how many of its steps are done
+and what is being compiled, and says at the end how long it took:
+
+```
+⠹ Building 7.9 s  5/8 steps, compiling my-backend
+✓ Built in 9.2 s
+```
+
+Where the output is not a terminal, as in CI, only the start and the end are
+printed.
+
 ### Quick rebuilds
 
 `metal vapor run` keeps Zig running in the background. It rebuilds only what a
