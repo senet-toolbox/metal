@@ -357,6 +357,7 @@ pub fn printFrameworkHelp(framework: []const u8) void {
     printOptionItem("--ssg", "Static site generation mode");
     printOptionItem("--open", "Open the browser on start");
     if (is_vapor) printOptionItem("--mac", "Run as a Mac app, in a window (experimental)");
+    if (is_vapor) printOptionItem("--no-sign", "release --mac: an app for this Mac only");
     printOptionItem("--port <n>", "Override the dev server port (default 5173)");
     printOptionItem("--host <addr>", "Override the dev server host");
     std.debug.print("\n", .{});

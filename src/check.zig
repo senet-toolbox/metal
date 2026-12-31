@@ -27,6 +27,7 @@ const modules = .{
     @import("check.zig"),
     @import("file_contents.zig"),
     @import("fs_watcher.zig"),
+    @import("mac_release.zig"),
     @import("main.zig"),
     @import("metal_config.zig"),
     @import("metal_ui.zig"),

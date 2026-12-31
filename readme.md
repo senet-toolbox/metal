@@ -119,6 +119,7 @@ per type (`page` → `src/routes/`, components → `src/components/`) unless
 | `-s, --static` | serve the prerendered `release/` output |
 | `--ssg` | static site generation |
 | `--mac` | vapor: the Mac app instead of the site (see below) |
+| `--no-sign` | vapor `release --mac`: an app for this Mac only (see below) |
 
 `gen`:
 
@@ -169,12 +170,48 @@ Experimental. `metal vapor run --mac` shows the same app in a Mac window, with
 AppKit views and no browser. On each change it rebuilds, and swaps the window
 once the build has succeeded; the app starts over, so what you typed into it
 is gone. `metal vapor build --mac` only builds, into `zig-out/macos`, and
-`metal vapor release --mac` does so optimized. It makes a plain executable,
-not a signed `.app` yet.
+`metal vapor release --mac` makes the `.app` to share.
 
 It needs a vapor with `addMacApp`, called in the app's `build.zig`; new apps
 have that. "Running in a Mac window" in vapor's README has the lines to add to
 an older app, and what does not work natively yet.
+
+#### Releasing one
+
+Other Macs open an app without a warning if a developer signed it and Apple
+approved it. `metal vapor release --mac` does all of it:
+
+1. builds the app and signs it with your certificate,
+2. sends it to Apple's notary service, an automatic check that publishes nothing,
+   and waits for the answer,
+3. attaches the approval, asks macOS whether it accepts the app, and makes
+   `zig-out/macos/My App-1.2.0.zip`.
+
+It needs two things on this Mac, once, from a paid Apple Developer account.
+Without them metal still builds the app, for this Mac, and says what is missing:
+
+- A "Developer ID Application" certificate: Xcode > Settings > Accounts > Manage
+  Certificates > **+**. Only the account holder can make one.
+- A login for the notary service, with an app-specific password from
+  account.apple.com. It stays in the keychain; metal never sees it:
+
+  ```bash
+  xcrun notarytool store-credentials metal --team-id TEAM123456 --apple-id you@example.com
+  ```
+
+`--no-sign` leaves both out. In `metal.zon` you can name another login, or the
+certificate if this Mac has several:
+
+```zig
+.{
+    .mac = .{
+        .notary_profile = "my-login",
+        .certificate = "Developer ID Application: Jane Doe (TEAM123456)",
+    },
+}
+```
+
+The app needs `.bundle` in its `addMacApp`, and a vapor with `-Dmac-sign`.
 
 ### Backends
 

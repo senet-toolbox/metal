@@ -12,4 +12,5 @@ test {
     _ = @import("quick_build.zig");
     _ = @import("dev_reload.zig");
     _ = @import("update.zig");
+    _ = @import("mac_release.zig");
 }

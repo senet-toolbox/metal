@@ -14,6 +14,7 @@
 //!         .quick_build = false,
 //!         .build_command = .{ "zig", "build", "-Dfoo" },
 //!         .run_command = .{ "zig-out/bin/server" },
+//!         .mac = .{ .notary_profile = "metal" },
 //!     }
 
 const std = @import("std");
@@ -35,6 +36,8 @@ pub const MetalConfig = struct {
     /// What `metal reverb run` starts after each build. Unset, it starts
     /// the one executable in `zig-out/bin`.
     run_command: ?[]const []const u8 = null,
+    /// How `metal vapor release --mac` signs the app.
+    mac: ?@import("mac_release.zig").Options = null,
 };
 
 pub const LoadResult = struct {

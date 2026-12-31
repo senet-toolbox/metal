@@ -15,6 +15,7 @@ const QuickBuild = @import("quick_build.zig");
 const proc_state = @import("proc_state.zig");
 const Time = @import("Time.zig");
 const update = @import("update.zig");
+const mac_release = @import("mac_release.zig");
 
 const Ansi = MetalUI.Ansi;
 
@@ -949,6 +950,8 @@ const RunOptions = struct {
     port_explicit: bool = false,
     /// Build the app as a Mac program instead of a site.
     mac: bool = false,
+    /// `release --mac` signs the app, unless this says not to.
+    sign: bool = true,
 };
 
 /// There is no browser to reload when a Mac app is rebuilt.
@@ -958,6 +961,7 @@ test "parseRunOptions reads --mac beside other flags" {
     const options = parseRunOptions(&.{ "--mac", "-r" });
     try std.testing.expect(options.mac and options.release);
     try std.testing.expect(!parseRunOptions(&.{"-r"}).mac);
+    try std.testing.expect(options.sign and !parseRunOptions(&.{ "--mac", "--no-sign" }).sign);
 }
 
 fn parseRunOptions(args: []const [:0]const u8) RunOptions {
@@ -976,6 +980,8 @@ fn parseRunOptions(args: []const [:0]const u8) RunOptions {
                 run_options.ssg = true;
             } else if (std.mem.eql(u8, arg, "--mac")) {
                 run_options.mac = true;
+            } else if (std.mem.eql(u8, arg, "--no-sign")) {
+                run_options.sign = false;
             } else if (std.mem.eql(u8, arg, "--open")) {
                 run_options.open = true;
             } else if (std.mem.eql(u8, arg, "--port") or std.mem.eql(u8, arg, "-p")) {
@@ -2186,6 +2192,19 @@ fn run() !u8 {
 
             if (run_options.mac) {
                 if (!canBuildMac(run_options)) return ExitCode.failure;
+                if (command == .release and run_options.sign) {
+                    const loaded = MetalConfigMod.load(allocator) catch |err| {
+                        MetalUI.printError("Failed to load metal.zon", @errorName(err));
+                        return ExitCode.failure;
+                    };
+                    defer if (loaded) |config| MetalConfigMod.freeLoaded(config);
+                    const options: mac_release.Options = if (loaded) |config| config.config.mac orelse .{} else .{};
+                    const made = mac_release.run(allocator, main_init.io, options) catch |err| {
+                        MetalUI.printError("Could not release the Mac app", @errorName(err));
+                        return ExitCode.failure;
+                    };
+                    return if (made) ExitCode.ok else ExitCode.failure;
+                }
                 MetalUI.printStep("Building", if (run_options.release) "Mac app, release" else "Mac app, debug");
                 callCommand(macBuildCommand(run_options.release)) catch {
                     MetalUI.printError("Build failed", "see errors above");
