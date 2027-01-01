@@ -16,6 +16,7 @@ const QuickBuild = @import("quick_build.zig");
 const proc_state = @import("proc_state.zig");
 const Time = @import("Time.zig");
 const update = @import("update.zig");
+const examples = @import("examples.zig");
 const mac_release = @import("mac_release.zig");
 
 const Ansi = MetalUI.Ansi;
@@ -880,6 +881,47 @@ fn runCreateCommand(dir_name: []const u8, local_path: ?[]const u8) !u8 {
     };
 
     MetalUI.printCreateSuccess(dir_name, name);
+    return ExitCode.ok;
+}
+
+/// `create --example`: the files of an app in the examples repository, with a
+/// name of its own. It keeps the vapor version it is tested with.
+fn createFromExample(dir_name: []const u8, example: []const u8) !u8 {
+    const io = main_init.io;
+    const cwd = std.Io.Dir.cwd();
+    if (cwd.access(io, dir_name, .{})) |_| {
+        MetalUI.printError("Directory already exists", dir_name);
+        return ExitCode.failure;
+    } else |_| {}
+
+    var arena_state: std.heap.ArenaAllocator = .init(allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const files = examples.fetch(arena, io, main_init.environ_map.get("METAL_EXAMPLES"), example) catch |err| return switch (err) {
+        error.Unknown => ExitCode.usage,
+        error.Failed => ExitCode.failure,
+        else => |other| other,
+    };
+
+    const package_name = try packageNameFromDir(arena, dir_name);
+    try cwd.createDirPath(io, dir_name);
+    var project_dir = try cwd.openDir(io, dir_name, .{});
+    defer project_dir.close(io);
+    for (files) |file| {
+        if (std.fs.path.dirname(file.path)) |parent| try project_dir.createDirPath(io, parent);
+        const content = if (std.mem.eql(u8, file.path, "build.zig.zon"))
+            try examples.renameProject(arena, file.content, package_name, generateFingerprint(package_name))
+        else
+            file.content;
+        try project_dir.writeFile(io, .{
+            .sub_path = file.path,
+            .data = content,
+            .flags = .{ .permissions = if (file.executable) .executable_file else .default_file },
+        });
+    }
+
+    MetalUI.printCreateSuccess(dir_name, "vapor");
     return ExitCode.ok;
 }
 
@@ -2142,6 +2184,7 @@ fn run() !u8 {
             };
             clearScreen();
             var local_path: ?[]const u8 = null;
+            var example: ?[]const u8 = null;
             const path_option = if (framework_type == .reverb) "--reverb-path" else "--vapor-path";
             var i: usize = 4;
             while (i < args.len) : (i += 1) {
@@ -2155,10 +2198,24 @@ fn run() !u8 {
                         return ExitCode.usage;
                     }
                     local_path = args[i];
+                } else if (framework_type == .vapor and std.mem.eql(u8, args[i], "--example")) {
+                    i += 1;
+                    if (i >= args.len) {
+                        MetalUI.printError("Missing value", "usage: metal vapor create <name> --example <app>");
+                        return ExitCode.usage;
+                    }
+                    example = args[i];
                 } else {
                     MetalUI.printError("Unknown option", args[i]);
                     return ExitCode.usage;
                 }
+            }
+            if (example) |app| {
+                if (local_path != null) {
+                    MetalUI.printError("Use --example or --vapor-path", "an example comes with the vapor it is tested with");
+                    return ExitCode.usage;
+                }
+                return createFromExample(args[3], app);
             }
             return runCreateCommand(args[3], local_path);
         },

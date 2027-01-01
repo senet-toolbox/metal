@@ -198,6 +198,13 @@ Builds clean on Zig 0.17. Error handling is genuinely good — **267 `try` again
 
 - `vapor_ref` in `src/main.zig` pins new apps; release.yml refuses `"main"`.
 - `metal vapor create <name> --vapor-path <dir>` for local vapor work.
+- `metal vapor create <name> --example <app>` (`src/examples.zig`) downloads the
+  archive of `senet-toolbox/examples` at `examples_ref`, takes that app's folder and
+  gives it a name and fingerprint of its own. The app keeps the vapor in its own
+  build.zig.zon, so for a new vapor: update the examples first, then move
+  `examples_ref` to that commit together with `vapor_ref`. Try examples that are not
+  pushed with `METAL_EXAMPLES=file:///path/to/examples.tar.gz` (`git archive
+  --format=tar.gz --prefix=examples/ -o examples.tar.gz HEAD` makes one).
 - `gen` rewritten for vapor 2: page, component, card, button, fetch (needs
   the 3.x pass above).
 - Linux works (Docker-verified), CI checks it; the scaffold generator needs

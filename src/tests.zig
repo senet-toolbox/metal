@@ -13,5 +13,6 @@ test {
     _ = @import("build_progress.zig");
     _ = @import("dev_reload.zig");
     _ = @import("update.zig");
+    _ = @import("examples.zig");
     _ = @import("mac_release.zig");
 }

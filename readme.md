@@ -70,6 +70,18 @@ metal reverb run
 It gets the reverb that metal itself is built and tested with, pinned in metal's
 `build.zig.zon`.
 
+Start from a complete app instead of an empty one, such as `notes` or
+`task-board`:
+
+```bash
+metal vapor create my-board --example task-board
+```
+
+The apps are in [senet-toolbox/examples](https://github.com/senet-toolbox/examples),
+and run at [senet.run/examples](https://senet.run/examples). Each metal release
+takes them from one commit there (`examples_ref` in `src/examples.zig`), so you
+get an app that was tested with the vapor it asks for.
+
 Developing vapor itself? Point a new app at your checkout instead:
 
 ```bash
@@ -87,7 +99,7 @@ metal <framework> <command> [options]
 
 | command | what it does |
 | --- | --- |
-| `create <name>` | scaffold a new project into `<name>/` |
+| `create <name>` | scaffold a new project into `<name>/`; `--example <app>` starts from an example app |
 | `run` | build, serve, watch, live-reload (backends: rebuild and restart) |
 | `build` | build once |
 | `release` | the site to deploy, in `release/` (see below); for a server, the program in `zig-out/bin/` |

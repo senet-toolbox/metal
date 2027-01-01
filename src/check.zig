@@ -41,6 +41,7 @@ const modules = .{
     @import("tests.zig"),
     @import("time/epoch.zig"),
     @import("update.zig"),
+    @import("examples.zig"),
     @import("watcher.zig"),
 };
 

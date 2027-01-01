@@ -39,6 +39,15 @@ jobs:
             exit 1
           fi
 
+      # The same for the apps of `create --example`.
+      - name: examples_ref is a tag or commit
+        run: |
+          ref=$(sed -n 's/^pub const examples_ref = "\(.*\)";/\1/p' src/examples.zig)
+          if [ -z "$ref" ] || [ "$ref" = "main" ]; then
+            echo "::error::set examples_ref in src/examples.zig to a commit of senet-toolbox/examples before releasing (is: '$ref')"
+            exit 1
+          fi
+
       - name: Test
         run: zig build test
 

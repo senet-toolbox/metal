@@ -375,6 +375,7 @@ pub fn printFrameworkHelp(framework: []const u8) void {
     var ex_buf: [128]u8 = undefined;
     const create_ex = std.fmt.bufPrint(&ex_buf, "metal {s} create myapp", .{framework}) catch "metal create myapp";
     printExample(create_ex, "Create a new project");
+    if (is_vapor) printExample("metal vapor create mynotes --example notes", "Start from an example app");
     var ex_buf2: [128]u8 = undefined;
     const run_ex = std.fmt.bufPrint(&ex_buf2, "metal {s} run --open", .{framework}) catch "metal run --open";
     printExample(run_ex, "Run the dev server and open the browser");

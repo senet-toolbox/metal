@@ -97,6 +97,14 @@ jobs:
           zig build -Dgenerate=true
           test -f release/index.html
 
+      - name: Create from an example
+        run: |
+          cd scratch
+          ../metal/zig-out/bin/metal vapor create my-board --example task-board
+          cd my-board
+          grep -q '.name = .my_board,' build.zig.zon
+          zig build
+
       # Every vapor gen template must compile against vapor. Zig only analyses
       # code something references, so a page calls each generated file.
       - name: Generated code compiles
