@@ -80,6 +80,12 @@ jobs:
           cmp release/bundle.min.js ../../vapor/js/dist/bundle.min.js
           # `! grep` would never fail the step: bash -e ignores negated commands.
           if grep -qi "error" generate.log; then exit 1; fi
+          for flag in "" -g; do
+            ../../metal/zig-out/bin/metal vapor release $flag
+            test -f release/index.html
+            wasm=$(ls release/_vapor/vapor.*.wasm)
+            grep -q "/_vapor/$(basename "$wasm")" release/index.html
+          done
 
       # Exactly what a new user runs: fetches vapor at vapor_ref from GitHub.
       - name: Default create uses the pinned vapor release

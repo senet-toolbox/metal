@@ -3,10 +3,12 @@
 This file exists so a fresh session starts informed instead of re-deriving.
 **Start with "Current task" below**; the rest is durable background.
 
-## Current task (2026-12-31): release metal 3.3.0, new apps on vapor 4.5.0
+## Current task (2026-12-31): new apps can be released
 
-Both need Zig 0.17. `vapor_ref` is `v4.5.0` and `build.zig.zon` is **3.3.0**.
-Vapor's tag has to be on GitHub first; ask before pushing metal's `v3.3.0`.
+Not released yet. New apps have a `release` step and `metal vapor release` runs
+it. Next: vapor 4.6.0 (an app's classes override vapor's defaults, `.frame`
+memory in `init`), then metal **3.4.0** with `vapor_ref` on it. Vapor's tag has to
+be on GitHub first; ask before pushing either.
 The last metal for Zig 0.16 is 2.2.1.
 
 `src/build_progress.zig` (since 3.3.0) is the line every build
@@ -91,8 +93,10 @@ needs a notable project; start with the tap.
   scaffold's `template.html` loads `<script type="module" src="/bundle.min.js">`.
   The April-2026 installed metal served `app.html` for that path, which is why
   3.x sites failed under it.
-- `metal vapor release -g` = ReleaseSmall + wasm-opt + brotli, regenerating
-  `release/` from `template.html` (works; used on senet-website 2026-10-16).
+- `metal vapor release` runs the app's `release` step (vapor's `addRelease`),
+  which makes the site in `release/`; `-g` prerenders every page. An app whose
+  build.zig has no such step gets the optimized wasm in `zig-out/release/`, as
+  all did before 3.4.0. `metal vapor run --release` still serves that one.
 
 ## The repos and how they relate
 

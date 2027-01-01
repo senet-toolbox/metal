@@ -324,7 +324,7 @@ pub fn printFrameworkHelp(framework: []const u8) void {
     printCommandItem("init", "Scaffold into the current directory", "📂");
     printCommandItem("run [opts]", "Start dev server with hot reload", "▶️ ");
     printCommandItem("build [opts]", "Build the project", "🔨");
-    printCommandItem("release", "Run the full release pipeline", "🚀");
+    printCommandItem("release", "Build the site to deploy", "🚀");
     printCommandItem("gen <type> <name>", "Generate a file from a template", "⚡");
     printCommandItem("add <package>", "Add a dependency", "➕");
     if (is_vapor) printCommandItem("update [version]", "Move the app to a newer vapor", "🔄");

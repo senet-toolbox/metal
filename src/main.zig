@@ -871,7 +871,7 @@ fn linkLocalVapor(project_dir: std.Io.Dir, dir_name: []const u8, vapor_abs: []co
 ///
 /// Must name a vapor tag (`git tag` name, e.g. "v3.1.0"); release.yml refuses
 /// "main", which would let new apps float.
-pub const vapor_ref = "v4.5.0";
+pub const vapor_ref = "v4.5.1";
 
 /// What new apps get: `vapor_ref`, unless this metal was built with
 /// `-Dvapor-ref=<tag or commit>`.
@@ -1300,6 +1300,49 @@ test usesQuickBuild {
     try std.testing.expect(!usesQuickBuild(.{ .release = true }, .{}, build_zig));
     try std.testing.expect(!usesQuickBuild(.{ .static = true }, .{}, build_zig));
     try std.testing.expect(!usesQuickBuild(.{}, .{}, "b.installArtifact(exe);"));
+}
+
+/// Whether an app's build.zig has vapor's release step, which makes the whole
+/// site. New apps have it since metal 3.4.0.
+fn hasReleaseStep(build_zig: []const u8) bool {
+    return std.mem.indexOf(u8, build_zig, "addRelease(") != null and
+        std.mem.indexOf(u8, build_zig, "step(\"release\"") != null;
+}
+
+test hasReleaseStep {
+    try std.testing.expect(hasReleaseStep(@embedFile("templates/build.zig")));
+    try std.testing.expect(!hasReleaseStep("b.installArtifact(exe);"));
+}
+
+/// `metal vapor release`: the site to deploy, in release/. An app without the
+/// step for it gets an optimized wasm in zig-out/release/, as before.
+fn releaseSite(opts: RunOptions) !void {
+    const build_zig = std.Io.Dir.cwd().readFileAlloc(main_init.io, "build.zig", allocator, .limited(1024 * 1024)) catch "";
+    if (!hasReleaseStep(build_zig)) {
+        try runBuild(opts);
+        MetalUI.printSuccess("Output", "zig-out/release/vapor.wasm");
+        MetalUI.printWarning(
+            "No site",
+            "this app's build.zig makes only the wasm; add vapor's addRelease, see \"Releasing\" in its README",
+        );
+        return;
+    }
+    var cmd: [6][]const u8 = .{ "zig", "build", "release", "--release=small", undefined, undefined };
+    var len: usize = 4;
+    if (opts.generate or opts.ssg) {
+        cmd[len] = "-Dgenerate=true";
+        len += 1;
+    }
+    if (opts.static) {
+        cmd[len] = "-Dstatic=true";
+        len += 1;
+    }
+    MetalUI.printStep("Building", "the site to deploy");
+    runTimed(cmd[0..len], true) catch {
+        MetalUI.printError("Build failed", "see errors above\n");
+        return error.CommandFailed;
+    };
+    MetalUI.printSuccess("Output", "release/");
 }
 
 /// Build the zig project with the appropriate flags.
@@ -2220,7 +2263,11 @@ fn run() !u8 {
 
             // This is the one that matters most: `metal vapor build && deploy`
             // must not deploy a build that failed.
-            runBuild(run_options) catch return ExitCode.failure;
+            if (command == .release and framework_type == .vapor) {
+                releaseSite(run_options) catch return ExitCode.failure;
+            } else {
+                runBuild(run_options) catch return ExitCode.failure;
+            }
             return ExitCode.ok;
         },
 

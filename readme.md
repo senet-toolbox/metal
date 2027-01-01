@@ -79,7 +79,7 @@ metal <framework> <command> [options]
 | `create <name>` | scaffold a new project into `<name>/` |
 | `run` | build, serve, watch, live-reload (backends: rebuild and restart) |
 | `build` | build once |
-| `release` | build → wasm-opt → brotli |
+| `release` | the site to deploy, in `release/` (see below) |
 | `add <package>` | `zig fetch --save` a known package |
 | `update [version]` | move the app to a newer vapor (see below) |
 | `gen <type> <Name>` | generate a source file from a template |
@@ -153,6 +153,18 @@ and what is being compiled, and says at the end how long it took:
 
 Where the output is not a terminal, as in CI, only the start and the end are
 printed.
+
+### The site to deploy
+
+`metal vapor release` makes the site in `release/`, ready to upload: the wasm
+built small, run through `wasm-opt` and `brotli` where those are installed, and
+the files pages load under names that change with their contents. Add `-g` to
+write every route's page as HTML too. vapor's README, under "Releasing", says
+how long a host may cache what.
+
+It is the `release` step in the app's `build.zig`, which new apps have. In an
+app without one, `metal vapor release` only makes an optimized
+`zig-out/release/vapor.wasm`, and says so.
 
 ### Quick rebuilds
 

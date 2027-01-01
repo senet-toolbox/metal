@@ -1,29 +1,40 @@
 const std = @import("std");
 const vapor_build = @import("vapor");
 
-fn generateHtml(b: *std.Build, static: bool, atomic: bool) *std.Build.Step {
-    const target = b.graph.host;
+const AppOptions = struct {
+    static: bool,
+    atomic: bool,
+};
 
-    const optimize = std.builtin.OptimizeMode.debug;
+const App = struct {
+    vapor_dep: *std.Build.Dependency,
+    imports: []const std.Build.Module.Import,
+};
 
-    // ---------------------
-    //  Local modules
-    // ---------------------
+/// Each kind of build that is set up already: vapor is the same module for
+/// the same target and optimize mode, and gets its theme and config once.
+var apps: std.ArrayList(struct { arch: std.Target.Cpu.Arch, optimize: std.builtin.OptimizeMode, app: App }) = .empty;
+
+/// The modules the app is made of. To use another package in the app, add it
+/// to `imports` at the end.
+fn appFor(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, options: AppOptions) App {
+    const arch = target.result.cpu.arch;
+    for (apps.items) |made| {
+        if (made.arch == arch and made.optimize == optimize) return made.app;
+    }
+
     const config_module = b.createModule(.{
         .root_source_file = b.path("src/config.zig"),
+        .target = target,
         .optimize = optimize,
     });
-
-    // ---------------------
-    //  Dependencies
-    // ---------------------
 
     // Vapor — core framework
     const vapor_dep = b.dependency("vapor", .{
         .target = target,
         .optimize = optimize,
-        .static = static,
-        .atomic = atomic,
+        .static = options.static,
+        .atomic = options.atomic,
     });
     const vapor_module = vapor_dep.module("vapor");
     vapor_module.addImport("config", config_module);
@@ -39,27 +50,50 @@ fn generateHtml(b: *std.Build, static: bool, atomic: bool) *std.Build.Step {
     });
     vapor_module.addImport("theme", theme_module);
 
-    const generator_mod = b.createModule(.{
-        .root_source_file = b.path("src/generator.zig"),
-        .target = target,
-        .optimize = .debug,
-        // The generator runs natively and vapor's SSR path uses the C
-        // allocator. macOS links libc implicitly; Linux does not.
-        .link_libc = true,
-        .imports = &.{
+    const app: App = .{
+        .vapor_dep = vapor_dep,
+        .imports = b.allocator.dupe(std.Build.Module.Import, &.{
             .{ .name = "vapor", .module = vapor_module },
-            .{ .name = "theme", .module = theme_module }, // ADD THIS
+            .{ .name = "theme", .module = theme_module },
             .{ .name = "config", .module = config_module },
-        },
-    });
+        }) catch @panic("OOM"),
+    };
+    apps.append(b.allocator, .{ .arch = arch, .optimize = optimize, .app = app }) catch @panic("OOM");
+    return app;
+}
 
-    const generator_exe = b.addExecutable(.{
+/// The app as wasm, the way the JS runtime loads it.
+fn wasmExe(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, options: AppOptions) *std.Build.Step.Compile {
+    const exe = b.addExecutable(.{
+        .name = "vapor",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = appFor(b, target, optimize, options).imports,
+        }),
+    });
+    exe.stack_size = 4 * 1024 * 1024;
+    // No main, and every `export fn` stays, for the runtime to call.
+    exe.entry = .disabled;
+    exe.rdynamic = true;
+    return exe;
+}
+
+/// Runs src/generator.zig, which writes every page as HTML into release/.
+fn generatePages(b: *std.Build, options: AppOptions) *std.Build.Step.Run {
+    return b.addRunArtifact(b.addExecutable(.{
         .name = "generator",
-        .root_module = generator_mod,
-    });
-
-    const run = b.addRunArtifact(generator_exe);
-    return &run.step;
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/generator.zig"),
+            .target = b.graph.host,
+            .optimize = .debug,
+            // The generator runs natively and vapor's SSR path uses the C
+            // allocator. macOS links libc implicitly; Linux does not.
+            .link_libc = true,
+            .imports = appFor(b, b.graph.host, .debug, options).imports,
+        }),
+    }));
 }
 
 pub fn build(b: *std.Build) void {
@@ -94,97 +128,48 @@ pub fn build(b: *std.Build) void {
     });
 
     // ---------------------
-    //  Local modules
+    //  The site, while developing
     // ---------------------
-    const config_module = b.addModule("config", .{
-        .root_source_file = b.path("src/config.zig"),
-        .target = wasm_target,
-        .optimize = optimize,
-    });
-
-    // ---------------------
-    //  Dependencies
-    // ---------------------
-
-    // Vapor — core framework
-    const vapor_dep = b.dependency("vapor", .{
-        .target = wasm_target,
-        .optimize = optimize,
-        .static = static,
-        .atomic = atomic,
-    });
-    const vapor_module = vapor_dep.module("vapor");
-    vapor_module.addImport("config", config_module);
-
-    // Theme — styling layer (depends on vapor)
-    const theme_module = b.addModule("theme", .{
-        .root_source_file = b.path("src/Theme.zig"),
-        .target = wasm_target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "vapor", .module = vapor_module },
-        },
-    });
-    vapor_module.addImport("theme", theme_module);
-    // ---------------------
-    //  Executable
-    // ---------------------
-    const exe_mod = b.createModule(.{
-        .root_source_file = b.path("src/main.zig"),
-        .target = wasm_target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "vapor", .module = vapor_module },
-            .{ .name = "theme", .module = theme_module },
-            .{ .name = "config", .module = config_module },
-        },
-    });
-
-    const exe = b.addExecutable(.{
-        .name = "vapor",
-        .root_module = exe_mod,
-    });
-
-    // ---------------------
-    //  Memory stack size
-    // ---------------------
-    exe.stack_size = 4 * 1024 * 1024;
-
-    // ---------------------
-    //  Disabling main entry point
-    // ---------------------
-    exe.entry = .disabled;
-
-    // ---------------------
-    //  Export all extern functions
-    // ---------------------
-    exe.rdynamic = true;
+    const options: AppOptions = .{ .static = static, .atomic = atomic };
+    const vapor_dep = appFor(b, wasm_target, optimize, options).vapor_dep;
+    const exe = wasmExe(b, wasm_target, optimize, options);
 
     // `-Ddev`, for quick builds while developing. `metal vapor run` uses it.
     vapor_build.addDevOption(b, exe);
 
     b.installArtifact(exe);
 
-    // ---------------------
-    //  JS runtime
-    // ---------------------
-    // Ships with vapor, so it always matches the wasm built above. Installed
-    // next to it as zig-out/bin/bundle.min.js.
+    // The JS runtime ships with vapor, so it always matches the wasm built
+    // above. Installed next to it as zig-out/bin/bundle.min.js, and beside it
+    // the browser-API bindings (audio, canvas, geolocation, ...), which it
+    // loads only when the app uses one.
     const install_runtime = b.addInstallBinFile(vapor_dep.namedLazyPath("runtime"), "bundle.min.js");
+    const install_browser = b.addInstallBinFile(vapor_dep.namedLazyPath("runtime-browser"), "browser.min.js");
+    install_runtime.step.dependOn(&install_browser.step);
     b.getInstallStep().dependOn(&install_runtime.step);
-    // Browser-API bindings (audio, canvas, geolocation, ...), which the runtime
-    // loads from beside itself only when the app uses one. vapor < 2.1 has none.
-    if (vapor_dep.builder.named_lazy_paths.get("runtime-browser")) |browser_runtime| {
-        const install_browser = b.addInstallBinFile(browser_runtime, "browser.min.js");
-        b.getInstallStep().dependOn(&install_browser.step);
-        install_runtime.step.dependOn(&install_browser.step);
+
+    // `-Dgenerate=true` writes the pages as well. They come with a copy of the
+    // runtime, so it has to be installed first.
+    if (generate) {
+        const pages = generatePages(b, options);
+        pages.step.dependOn(&install_runtime.step);
+        exe.step.dependOn(&pages.step);
     }
 
-    // Optional: wire up the HTML generator before compilation. It copies the
-    // runtime into release/, so the runtime has to be installed first.
-    if (generate) {
-        const gen_step = generateHtml(b, static, atomic);
-        gen_step.dependOn(&install_runtime.step);
-        exe.step.dependOn(gen_step);
-    }
+    // ---------------------
+    //  The site to deploy
+    // ---------------------
+    // `metal vapor release`, or `zig build release`, makes it in release/: the
+    // wasm built small, and every file the page loads under a name that changes
+    // with its contents, for a host to cache forever. It is one page, which
+    // renders every route: have the host answer a path it has no file for with
+    // index.html. `-Dgenerate=true` writes each route's page too, and then that
+    // is app.html.
+    const release = b.step("release", "Build the site to deploy, in release/");
+    release.dependOn(vapor_build.addRelease(b, vapor_dep, .{
+        .wasm = wasmExe(b, wasm_target, .small, options),
+        .generate = if (generate) generatePages(b, options) else null,
+        // Files for the site's root, such as "robots.txt".
+        .copy = &.{},
+    }));
 }
