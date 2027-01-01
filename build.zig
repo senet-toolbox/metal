@@ -128,6 +128,8 @@ pub fn build(b: *std.Build) void {
             .root_source_file = b.path("src/templates/reverb/tests.zig"),
             .target = target,
             .optimize = optimize,
+            // Reverb uses the C allocator. macOS links libc by itself.
+            .link_libc = true,
             .imports = &.{.{ .name = "reverb", .module = reverb_mod }},
         }),
     });
