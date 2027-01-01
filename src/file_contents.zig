@@ -4,9 +4,13 @@
 //! compiled in CI (see the `scaffold` job), so a vapor API change that breaks
 //! them fails there instead of in a user's first `gen`.
 //!
+//! The reverb ones are files in `templates/reverb/gen/`, and `zig build test`
+//! runs them against reverb.
+//!
 //! Placeholders, replaced by `render`:
 //!   __NAME__   the type/file name as given, first letter capitalised (`UserCard`)
-//!   __ROUTE__  kebab-case route for pages (`/user-card`)
+//!   __ROUTE__  kebab-case route (`/user-card`), also written `/__ROUTE__`, which
+//!              is a route before it is replaced too
 
 const std = @import("std");
 
@@ -22,11 +26,19 @@ pub const GenType = enum {
     card,
     button,
     fetch,
-    // reverb (backend)
+    // reverb
+    handler,
     crud,
-    crudfull,
-    database,
+    middleware,
+    websocket,
     null,
+
+    pub fn forServers(gen_type: GenType) bool {
+        return switch (gen_type) {
+            .page, .component, .card, .button, .fetch, .null => false,
+            .handler, .crud, .middleware, .websocket => true,
+        };
+    }
 };
 
 pub const Contents = @This();
@@ -213,184 +225,9 @@ fn render(gpa: std.mem.Allocator, template: []const u8, name: []const u8) ![]u8 
     defer gpa.free(route);
     const with_name = try std.mem.replaceOwned(u8, gpa, template, "__NAME__", name);
     defer gpa.free(with_name);
-    return std.mem.replaceOwned(u8, gpa, with_name, "__ROUTE__", route);
-}
-
-fn crud(_: *const Contents) []const u8 {
-    return
-    \\const std = @import("std");
-    \\const Context = @import("tether").Context;
-    \\
-    \\pub fn get(ctx: *Context) !void {
-    \\}
-    \\
-    \\pub fn set(ctx: *Context) !void {
-    \\}
-    \\
-    \\pub fn delete(ctx: *Context) !void {
-    \\}
-    \\
-    \\pub fn update(ctx: *Context) !void {
-    \\}
-    \\
-    \\pub fn lpush(ctx: *Context) !void {
-    \\}
-    \\
-    \\pub fn lpushmany(ctx: *Context) !void {
-    \\}
-    \\
-    \\pub fn lrange(ctx: *Context) !void {
-    \\}
-    \\
-    ;
-}
-
-fn crudfull(_: *const Contents) []const u8 {
-    return
-    \\const std = @import("std");
-    \\const print = std.debug.print;
-    \\const Context = @import("tether").Context;
-    \\const ValueType = @import("treehouse").ValueType;
-    \\const db = @import("Database.zig");
-    \\
-    \\pub fn get(ctx: *Context) !void {
-    \\    const key = ctx.http_payload;
-    \\    const response = db.default_cache.get(key) catch |err| {
-    \\        ctx.ERROR(404, "VALUE NOT FOUND");
-    \\        return err;
-    \\    };
-    \\    ctx.STRING(response) catch |err| {
-    \\        ctx.ERROR(404, "SERVER ERROR");
-    \\        return err;
-    \\    };
-    \\}
-    \\
-    \\pub fn set(ctx: *Context) !void {
-    \\    const key = "";
-    \\    const value = ValueType{};
-    \\    const response = db.default_cache.set(key, value) catch |err| {
-    \\        ctx.ERROR(404, "VALUE NOT FOUND");
-    \\        return err;
-    \\    };
-    \\    ctx.STRING(response) catch |err| {
-    \\        ctx.ERROR(404, "SERVER ERROR");
-    \\        return err;
-    \\    };
-    \\}
-    \\
-    \\pub fn delete(ctx: *Context) !void {
-    \\    const key = ctx.http_payload;
-    \\    const response = db.default_cache.del(key) catch |err| {
-    \\        ctx.ERROR(404, "VALUE COULD NOT BE DELETED");
-    \\        return err;
-    \\    };
-    \\    ctx.STRING(response) catch |err| {
-    \\        ctx.ERROR(404, "SERVER ERROR");
-    \\        return err;
-    \\    };
-    \\}
-    \\
-    \\pub fn update(ctx: *Context) !void {
-    \\    const key = "";
-    \\    const value = ValueType{};
-    \\    const response = db.default_cache.set(key, value) catch |err| {
-    \\        ctx.ERROR(404, "VALUE NOT FOUND");
-    \\        return err;
-    \\    };
-    \\    ctx.STRING(response) catch |err| {
-    \\        ctx.ERROR(404, "SERVER ERROR");
-    \\        return err;
-    \\    };
-    \\}
-    \\
-    \\pub fn lpush(ctx: *Context) !void {
-    \\    const llname = "";
-    \\    const item = ValueType{};
-    \\    const response = db.default_cache.lpush(llname, item) catch |err| {
-    \\        ctx.ERROR(404, "VALUE NOT FOUND");
-    \\        return err;
-    \\    };
-    \\    ctx.STRING(response) catch |err| {
-    \\        ctx.ERROR(404, "SERVER ERROR");
-    \\        return err;
-    \\    };
-    \\}
-    \\
-    \\pub fn lpushmany(ctx: *Context) !void {
-    \\    const llname = "";
-    \\    const item = &.{ ValueType{} };
-    \\    const response = db.default_cache.lpushmany(llname, item) catch |err| {
-    \\        ctx.ERROR(404, "VALUE NOT FOUND");
-    \\        return err;
-    \\    };
-    \\    ctx.STRING(response) catch |err| {
-    \\        ctx.ERROR(404, "SERVER ERROR");
-    \\        return err;
-    \\    };
-    \\}
-    \\
-    \\pub fn lrange(ctx: *Context) !void {
-    \\    const llname = "";
-    \\    const start = "0";
-    \\    const end = "-1";
-    \\
-    \\    const response = db.default_cache.lrange(llname, start, end) catch |err| {
-    \\        ctx.ERROR(404, "VALUE NOT FOUND");
-    \\        return err;
-    \\    };
-    \\    ctx.STRING(response) catch |err| {
-    \\        ctx.ERROR(404, "SERVER ERROR");
-    \\        return err;
-    \\    };
-    \\}
-    \\
-    ;
-}
-
-fn database(_: *const Contents) []const u8 {
-    return
-    \\const std = @import("std");
-    \\const Allocator = std.mem.Allocator;
-    \\const Treehouse = @import("treehouse.zig");
-    \\var caches: std.StringHashMap(*Treehouse) = undefined;
-    \\var local_allocator: Allocator = undefined;
-    \\pub var default_cache: *Treehouse = undefined;
-    \\
-    \\pub fn init(allocator: *Allocator) void {
-    \\    caches = std.StringHashMap(*Treehouse).init(allocator.*);
-    \\    local_allocator = allocator.*;
-    \\}
-    \\
-    \\pub fn deinit() void {
-    \\    var cache_itr = caches.iterator();
-    \\    defer caches.deinit();
-    \\    while (cache_itr.next()) |cache| {
-    \\        const treehouse_ptr = cache.value_ptr.*;
-    \\        local_allocator.destroy(treehouse_ptr);
-    \\    }
-    \\}
-    \\
-    \\pub fn createCache(name: []const u8, port: u16) void {
-    \\    const treehouse: *Treehouse = local_allocator.create(Treehouse) catch |err| {
-    \\        std.log.err("{any}", .{err});
-    \\        @panic("Failed to create Treehouse struct");
-    \\    };
-    \\    treehouse.* = Treehouse.createClient(port, &local_allocator) catch |err| {
-    \\        std.log.err("{any}", .{err});
-    \\        @panic("Failed to create client");
-    \\    };
-    \\    default_cache = treehouse;
-    \\    caches.put(name, treehouse) catch {
-    \\        @panic("Failed to stash cache in hashmap");
-    \\    };
-    \\}
-    \\
-    \\pub fn fetchCache(name: []const u8) ?*Treehouse {
-    \\    return caches.get(name) orelse {
-    \\        std.log.err("Failed to fetch cache from hashmap", .{});
-    \\    };
-    \\}
-    ;
+    const with_paths = try std.mem.replaceOwned(u8, gpa, with_name, "/__ROUTE__", route);
+    defer gpa.free(with_paths);
+    return std.mem.replaceOwned(u8, gpa, with_paths, "__ROUTE__", route);
 }
 
 pub fn getGenType(_: *const Contents, file_name: []const u8) GenType {
@@ -406,9 +243,10 @@ pub fn getContent(self: *const Contents, cmd_type: CommandType, gen_type: GenTyp
         .card => try render(gpa, card_template, file_name),
         .button => try render(gpa, button_template, file_name),
         .fetch => try render(gpa, fetch_template, file_name),
-        .crud => self.crud(),
-        .crudfull => self.crudfull(),
-        .database => self.database(),
+        .handler => try render(gpa, @embedFile("templates/reverb/gen/handler.zig"), file_name),
+        .crud => try render(gpa, @embedFile("templates/reverb/gen/crud.zig"), file_name),
+        .middleware => try render(gpa, @embedFile("templates/reverb/gen/middleware.zig"), file_name),
+        .websocket => try render(gpa, @embedFile("templates/reverb/gen/websocket.zig"), file_name),
         .null => error.NoCommand,
     };
 }
@@ -428,13 +266,14 @@ test routeFromName {
     }
 }
 
-test "vapor templates leave no placeholder behind" {
+test "templates leave no placeholder behind" {
     var gpa = std.testing.allocator;
     const contents = Contents{ .allocator = &gpa };
-    inline for (.{ GenType.page, .component, .card, .button, .fetch }) |kind| {
+    inline for (.{ GenType.page, .component, .card, .button, .fetch, .handler, .crud, .middleware, .websocket }) |kind| {
         const out = try contents.getContent(.Gen, kind, "UserCard");
         defer gpa.free(out);
         try std.testing.expect(std.mem.indexOf(u8, out, "__") == null);
         try std.testing.expect(std.mem.indexOf(u8, out, "UserCard") != null);
+        try std.testing.expect(std.mem.indexOf(u8, out, "//user-card") == null);
     }
 }

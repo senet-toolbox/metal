@@ -35,6 +35,8 @@ pub fn build(b: *std.Build) void {
         "vapor-ref",
         "The vapor tag or commit new apps get, instead of the one in src/main.zig",
     ));
+    // New reverb apps get the reverb that metal itself is built and tested with.
+    options.addOption([]const u8, "reverb_url", @import("build.zig.zon").dependencies.reverb.url);
     const options_mod = options.createModule();
 
     // We will also create a module for our other entry point, 'main.zig'.
@@ -118,6 +120,18 @@ pub fn build(b: *std.Build) void {
 
     const test_step = b.step("test", "Run unit tests");
     test_step.dependOn(&run_unit_tests.step);
+
+    // What a reverb app starts with, and what `metal reverb gen` writes.
+    const reverb_templates = b.addTest(.{
+        .name = "reverb-templates",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/templates/reverb/tests.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "reverb", .module = reverb_mod }},
+        }),
+    });
+    test_step.dependOn(&b.addRunArtifact(reverb_templates).step);
 
     // Type-check everything, including code nothing calls. Wired into both the
     // default build and `test` so it cannot be forgotten.

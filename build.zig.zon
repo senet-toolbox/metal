@@ -37,7 +37,7 @@
     // internet connectivity.
     .dependencies = .{
         .reverb = .{
-            .url = "git+https://github.com/senet-toolbox/reverb#4cad318176decda012e132d0916fbd281dbcf16d",
+            .url = "git+https://github.com/senet-toolbox/reverb?ref=main#4cad318176decda012e132d0916fbd281dbcf16d",
             .hash = "reverb-0.0.0-Gtb4yd2TDABH9PxCLlN2gzzx5JjCbN_q-TaKWydyQNnT",
         },
     },

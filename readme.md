@@ -11,8 +11,8 @@ Three frameworks share one command surface:
 | `reverb` | HTTP server (backend) |
 | `canopy` | backend |
 
-For `vapor`, `metal run` starts a dev server and a file watcher. For the
-backend frameworks it only watches and rebuilds — your app is its own server.
+For `vapor`, `metal run` starts a dev server and a file watcher. A backend is
+its own server: metal builds it, starts it, and starts it again after a change.
 
 ## Requirements
 
@@ -59,6 +59,17 @@ that same vapor dependency — the app's build installs it next to the wasm as
 `zig-out/bin/bundle.min.js` — so the two can never come from different
 versions.
 
+A server:
+
+```bash
+metal reverb create my-server
+cd my-server
+metal reverb run
+```
+
+It gets the reverb that metal itself is built and tested with, pinned in metal's
+`build.zig.zon`.
+
 Developing vapor itself? Point a new app at your checkout instead:
 
 ```bash
@@ -79,9 +90,9 @@ metal <framework> <command> [options]
 | `create <name>` | scaffold a new project into `<name>/` |
 | `run` | build, serve, watch, live-reload (backends: rebuild and restart) |
 | `build` | build once |
-| `release` | the site to deploy, in `release/` (see below) |
+| `release` | the site to deploy, in `release/` (see below); for a server, the program in `zig-out/bin/` |
 | `add <package>` | `zig fetch --save` a known package |
-| `update [version]` | move the app to a newer vapor (see below) |
+| `update [version]` | move the app to a newer vapor or reverb (see below) |
 | `gen <type> <Name>` | generate a source file from a template |
 | `doctor` | check the toolchain |
 | `clean` | remove `zig-out/`, `.zig-cache/` |
@@ -91,19 +102,25 @@ metal <framework> <command> [options]
 Both are also valid without a framework: `metal doctor`, `metal clean`,
 `metal upgrade`, `metal version`, `metal help`.
 
-Packages `add` knows: `vapor`, `vaporize`, `auth`.
+Packages `metal vapor add` knows: `vapor`, `vaporize`. `metal reverb add` knows
+`reverb`, `reverb-auth`, `pg-orm`, `reverb-errors` and `claude-zig`, and prints
+the two lines that your build.zig needs for it.
 
 `metal vapor update`, in an app's folder, moves it to vapor's newest version; an
 app that follows a branch gets that branch's newest commit. To move to a
 certain one, name it: `metal vapor update 3.12.7`, or a branch or commit. An
 app fixed to a bare commit has to be told once what to follow. It only changes
 `build.zig.zon`, and never goes back to an older version unless you name it.
+`metal reverb update` does the same for reverb, which has no versions yet: new
+servers follow its `main` branch.
 
 Gen types for vapor: `page`, `component`, `card`, `button`, `fetch` — each
 file's header comment shows how to use it, and CI compiles all of them against
-vapor. For reverb: `crud`, `crudfull`, `database`. Output goes to a directory chosen
-per type (`page` → `src/routes/`, components → `src/components/`) unless
-`--output` says otherwise.
+vapor. For reverb: `handler`, `crud`, `middleware`, `websocket`; `zig build test`
+sends requests to them. Output goes to a directory chosen per type (`page` →
+`src/routes/`, components → `src/components/`, `middleware` →
+`src/middleware/`, the other server ones → `src/handlers/`) unless `--output`
+says otherwise.
 
 ### Options
 
@@ -115,6 +132,7 @@ per type (`page` → `src/routes/`, components → `src/components/`) unless
 | `--host <addr>` | interface to bind (default `127.0.0.1`) |
 | `--open` | open a browser on start |
 | `-r, --release` | release build |
+| `--target <name>` | reverb `build` and `release`: for another computer, like `x86_64-linux-musl` |
 | `-g, --generate` | run the static generator |
 | `-s, --static` | serve the prerendered `release/` output |
 | `--ssg` | static site generation |
@@ -243,7 +261,8 @@ The app needs `.bundle` in its `addMacApp`, and a vapor with `-Dmac-sign`.
 A reverb or canopy app is its own server, so `metal reverb run` serves
 nothing itself. It builds, starts the executable `zig build` installed into
 `zig-out/bin`, and on each change rebuilds and restarts it. The server binds
-its own port; metal's `--port` and `--host` don't apply to it. If
+its own port. It gets metal's `--port` in the `PORT` variable, which a new
+server reads; `--host` doesn't apply to it. If
 `zig-out/bin` holds more than one executable, name the server in
 `metal.zon`:
 
@@ -328,12 +347,17 @@ Verifying the scaffold end to end, from nothing:
 ```bash
 cd /tmp && rm -rf t && mkdir t && cd t
 metal vapor create fresh && cd fresh && zig build && zig build -Dgenerate=true
+cd .. && metal reverb create server && cd server && zig build test && metal reverb release
 ```
 
 ## Releasing
 
 1. Tag a vapor release and set `vapor_ref` in `src/main.zig` to that tag.
    `"main"` is a development placeholder, and the release workflow refuses it.
+   New servers get the reverb in `build.zig.zon`. To move that, run
+   `zig fetch --save=reverb "git+https://github.com/senet-toolbox/reverb?ref=main#<commit>"`:
+   `?ref=main` is what `metal reverb update` follows. Move reverb-auth and
+   reverb-errors to the same commit, or an app has two reverbs.
 2. Bump `.version` in `build.zig.zon` — the only place the version lives;
    `build.zig` passes it to the binary.
 3. Commit, then `git tag v<version> && git push origin main --tags`.

@@ -62,8 +62,8 @@ const GenOptions = struct {
 };
 
 /// Default output directory for a given gen type. The CLI is opinionated:
-/// pages live under src/routes/, components under src/components/, backend
-/// generators under src/handlers/. `--output` overrides this entirely.
+/// pages live under src/routes/, components under src/components/, a server's
+/// routes under src/handlers/. `--output` overrides this entirely.
 fn defaultGenDir(gen_type: []const u8) []const u8 {
     if (std.mem.eql(u8, gen_type, "page")) return "src/routes";
     if (std.mem.eql(u8, gen_type, "component")) return "src/components";
@@ -71,8 +71,9 @@ fn defaultGenDir(gen_type: []const u8) []const u8 {
     if (std.mem.eql(u8, gen_type, "button")) return "src/components";
     if (std.mem.eql(u8, gen_type, "fetch")) return "src/components";
     if (std.mem.eql(u8, gen_type, "crud")) return "src/handlers";
-    if (std.mem.eql(u8, gen_type, "crudfull")) return "src/handlers";
-    if (std.mem.eql(u8, gen_type, "database")) return "src";
+    if (std.mem.eql(u8, gen_type, "handler")) return "src/handlers";
+    if (std.mem.eql(u8, gen_type, "websocket")) return "src/handlers";
+    if (std.mem.eql(u8, gen_type, "middleware")) return "src/middleware";
     return "src";
 }
 
@@ -601,7 +602,7 @@ const TemplateFile = struct {
     content: []const u8,
 };
 
-const templates = [_]TemplateFile{
+const vapor_templates = [_]TemplateFile{
     .{ .path = "build.zig", .content = @embedFile("templates/build.zig") },
     .{ .path = "build.zig.zon", .content = @embedFile("templates/build.zig.zon") },
     .{ .path = "src/main.zig", .content = @embedFile("templates/src/main.zig") },
@@ -614,18 +615,30 @@ const templates = [_]TemplateFile{
     .{ .path = "src/generator.zig", .content = @embedFile("templates/src/generator.zig") },
 };
 
-/// Lines in `templates/build.zig.zon` that `create` rewrites per project.
+const reverb_templates = [_]TemplateFile{
+    .{ .path = "build.zig", .content = @embedFile("templates/reverb/build.zig") },
+    .{ .path = "build.zig.zon", .content = @embedFile("templates/reverb/build.zig.zon") },
+    .{ .path = "src/main.zig", .content = @embedFile("templates/reverb/src/main.zig") },
+    .{ .path = ".gitignore", .content = @embedFile("templates/reverb/gitignore") },
+};
+
+/// Lines in a template's build.zig.zon that `create` rewrites per project.
 ///
 /// Zig treats `.fingerprint` as a globally unique package id and validates its
 /// high 32 bits as CRC-32 of `.name`, so a template that shipped a fixed pair
 /// would make every scaffolded app the same package.
 const name_placeholder = ".name = .metal_project_name,";
 const fingerprint_placeholder = ".fingerprint = 0x0000000000000000,";
+/// The name of the program, in a server's build.zig.
+const exe_name_placeholder = ".name = \"metal_project_name\",";
 
 /// Folds a directory name into a bare Zig identifier, which is the only form
 /// Zig accepts for a package name — `my-app` and `2048` are both rejected.
 fn packageNameFromDir(gpa: std.mem.Allocator, dir_name: []const u8) ![]const u8 {
-    const base = std.fs.path.basename(dir_name);
+    // Zig refuses a longer one.
+    const max_len = 32;
+    const full = std.fs.path.basename(dir_name);
+    const base = full[0..@min(full.len, max_len)];
 
     // A leading digit, an empty name and a keyword all fail Zig's bare
     // identifier check, and one prefix fixes every one of them.
@@ -645,7 +658,9 @@ fn packageNameFromDir(gpa: std.mem.Allocator, dir_name: []const u8) ![]const u8 
     }
 
     @memcpy(buf[0..prefix.len], prefix);
-    return buf;
+    if (buf.len <= max_len) return buf;
+    defer gpa.free(buf);
+    return gpa.dupe(u8, buf[0..max_len]);
 }
 
 /// The high half must be CRC-32 of the name — Zig checks it and refuses to
@@ -667,6 +682,12 @@ fn generateFingerprint(package_name: []const u8) u64 {
 /// Returns the project-specific rendering of a template, or null for the
 /// templates that are copied out verbatim. Caller owns the returned memory.
 fn renderTemplate(gpa: std.mem.Allocator, file: TemplateFile, package_name: []const u8) !?[]const u8 {
+    if (std.mem.eql(u8, file.path, "build.zig")) {
+        if (std.mem.indexOf(u8, file.content, exe_name_placeholder) == null) return null;
+        const name_line = try std.fmt.allocPrint(gpa, ".name = \"{s}\",", .{package_name});
+        defer gpa.free(name_line);
+        return try std.mem.replaceOwned(u8, gpa, file.content, exe_name_placeholder, name_line);
+    }
     if (!std.mem.eql(u8, file.path, "build.zig.zon")) return null;
 
     if (std.mem.indexOf(u8, file.content, name_placeholder) == null or
@@ -705,6 +726,8 @@ test packageNameFromDir {
         .{ .dir = "2048", .want = "app_2048" },
         .{ .dir = "test", .want = "app_test" },
         .{ .dir = "", .want = "app_" },
+        .{ .dir = "a-name-that-is-longer-than-zig-allows", .want = "a_name_that_is_longer_than_zig_a" },
+        .{ .dir = "2-names-that-are-longer-than-zig-allows", .want = "app_2_names_that_are_longer_than" },
     };
 
     for (cases) |case| {
@@ -727,23 +750,23 @@ test generateFingerprint {
 
 test "renderTemplate gives each project its own package identity" {
     const gpa = std.testing.allocator;
+    for ([_][]const TemplateFile{ &vapor_templates, &reverb_templates }) |templates| {
+        const zon = try findTemplate(templates, "build.zig.zon");
+        const first = (try renderTemplate(gpa, zon, "alpha")).?;
+        defer gpa.free(first);
+        const second = (try renderTemplate(gpa, zon, "beta")).?;
+        defer gpa.free(second);
 
-    const zon: TemplateFile = for (templates) |file| {
-        if (std.mem.eql(u8, file.path, "build.zig.zon")) break file;
-    } else return error.TemplateMissing;
+        try std.testing.expect(std.mem.indexOf(u8, first, ".name = .alpha,") != null);
+        try std.testing.expect(std.mem.indexOf(u8, second, ".name = .beta,") != null);
 
-    const first = (try renderTemplate(gpa, zon, "alpha")).?;
-    defer gpa.free(first);
-    const second = (try renderTemplate(gpa, zon, "beta")).?;
-    defer gpa.free(second);
-
-    try std.testing.expect(std.mem.indexOf(u8, first, ".name = .alpha,") != null);
-    try std.testing.expect(std.mem.indexOf(u8, second, ".name = .beta,") != null);
-
-    // No placeholder may survive into a scaffolded project.
-    for ([_][]const u8{ first, second }) |rendered| {
-        try std.testing.expect(std.mem.indexOf(u8, rendered, name_placeholder) == null);
-        try std.testing.expect(std.mem.indexOf(u8, rendered, fingerprint_placeholder) == null);
+        // No placeholder may survive into a scaffolded project.
+        for ([_][]const u8{ first, second }) |rendered| {
+            try std.testing.expect(std.mem.indexOf(u8, rendered, name_placeholder) == null);
+            try std.testing.expect(std.mem.indexOf(u8, rendered, fingerprint_placeholder) == null);
+        }
+        // `linkLocal` fills this in.
+        try std.testing.expect(std.mem.indexOf(u8, first, empty_dependencies) != null);
     }
 
     // Different names must not share a fingerprint — that collision is the
@@ -751,9 +774,17 @@ test "renderTemplate gives each project its own package identity" {
     try std.testing.expect(generateFingerprint("alpha") >> 32 != generateFingerprint("beta") >> 32);
 }
 
+test "renderTemplate names a server's program after the project" {
+    const gpa = std.testing.allocator;
+    const rendered = (try renderTemplate(gpa, try findTemplate(&reverb_templates, "build.zig"), "my_server")).?;
+    defer gpa.free(rendered);
+    try std.testing.expect(std.mem.indexOf(u8, rendered, ".name = \"my_server\",") != null);
+    try std.testing.expect(std.mem.indexOf(u8, rendered, "metal_project_name") == null);
+}
+
 test "renderTemplate copies every other template verbatim" {
-    for (templates) |file| {
-        if (std.mem.eql(u8, file.path, "build.zig.zon")) continue;
+    for (vapor_templates ++ reverb_templates) |file| {
+        if (std.mem.indexOf(u8, file.content, "metal_project_name") != null) continue;
         try std.testing.expectEqual(
             @as(?[]const u8, null),
             try renderTemplate(std.testing.allocator, file, "alpha"),
@@ -761,21 +792,31 @@ test "renderTemplate copies every other template verbatim" {
     }
 }
 
-fn runCreateCommand(dir_name: []const u8, vapor_path: ?[]const u8) !u8 {
-    const cwd = std.Io.Dir.cwd();
+fn findTemplate(templates: []const TemplateFile, path: []const u8) !TemplateFile {
+    for (templates) |file| if (std.mem.eql(u8, file.path, path)) return file;
+    return error.TemplateMissing;
+}
 
-    // Resolve --vapor-path before writing anything, so a typo leaves no
+/// Makes a vapor app or a reverb server. `local_path` is a checkout of that
+/// framework to use, instead of the version this metal pins.
+fn runCreateCommand(dir_name: []const u8, local_path: ?[]const u8) !u8 {
+    const cwd = std.Io.Dir.cwd();
+    const package: Packages = if (framework_type == .reverb) .reverb else .vapor;
+    const name = @tagName(package);
+    const templates: []const TemplateFile = if (package == .reverb) &reverb_templates else &vapor_templates;
+
+    // Resolve the path before writing anything, so a typo leaves no
     // half-made project behind.
-    const vapor_abs: ?[:0]u8 = if (vapor_path) |vp| blk: {
+    const local_abs: ?[:0]u8 = if (local_path) |vp| blk: {
         const zon = try std.fs.path.join(allocator, &.{ vp, "build.zig.zon" });
         defer allocator.free(zon);
         cwd.access(main_init.io, zon, .{}) catch {
-            MetalUI.printError("Not a vapor checkout (no build.zig.zon)", vp);
+            MetalUI.printError("Not a checkout (no build.zig.zon)", vp);
             return ExitCode.usage;
         };
         break :blk try cwd.realPathFileAlloc(main_init.io, vp, allocator);
     } else null;
-    defer if (vapor_abs) |p| allocator.free(p);
+    defer if (local_abs) |p| allocator.free(p);
 
     // Probe first. `createDirPath` is mkdir -p: it succeeds on a directory that
     // already exists, so catching PathAlreadyExists from it never fires and
@@ -816,49 +857,50 @@ fn runCreateCommand(dir_name: []const u8, vapor_path: ?[]const u8) !u8 {
         try file_writer.interface.flush();
     }
 
-    if (vapor_abs) |abs| {
+    if (local_abs) |abs| {
         MetalUI.printStep("Linking", abs);
-        linkLocalVapor(project_dir, dir_name, abs) catch |err| {
-            MetalUI.printError("Could not add the local vapor dependency", @errorName(err));
+        linkLocal(name, project_dir, dir_name, abs) catch |err| {
+            MetalUI.printError("Could not add the local dependency", @errorName(err));
             return ExitCode.failure;
         };
-        MetalUI.printCreateSuccess(dir_name);
+        MetalUI.printCreateSuccess(dir_name, name);
         return ExitCode.ok;
     }
 
-    // Pull in the vapor release this template is written against.
-    MetalUI.printStep("Fetching", "vapor " ++ vapor_pin);
-    zigFetchSave("vapor", packageUrl(.vapor), .{ .path = dir_name }) catch {
-        MetalUI.printError("Could not fetch vapor into", dir_name);
+    // Pull in the version this template is written against.
+    MetalUI.printStep("Fetching", if (package == .reverb) "reverb" else "vapor " ++ vapor_pin);
+    zigFetchSave(name, package.url(), .{ .path = dir_name }) catch {
+        MetalUI.printError("Could not fetch into", dir_name);
         print("\n  {s}The files are on disk, but the project will not build until you{s}\n", .{ Ansi.dim, Ansi.reset });
-        print("  {s}run `metal add vapor` inside it.{s}\n\n", .{ Ansi.dim, Ansi.reset });
+        print("  {s}run `metal {s} add {s}` inside it.{s}\n\n", .{ Ansi.dim, name, name, Ansi.reset });
         // Files were written, so this is not a clean failure — but the scaffold
         // cannot build yet, and a script that chains `create && build` needs to
         // stop here rather than fail confusingly one step later.
         return ExitCode.failure;
     };
 
-    MetalUI.printCreateSuccess(dir_name);
+    MetalUI.printCreateSuccess(dir_name, name);
     return ExitCode.ok;
 }
 
-/// Points the new project's build.zig.zon at a local vapor checkout, for
-/// developing vapor and an app side by side. Zig requires `.path` to be
-/// relative to the build root.
-fn linkLocalVapor(project_dir: std.Io.Dir, dir_name: []const u8, vapor_abs: []const u8) !void {
+const empty_dependencies = ".dependencies = .{},";
+
+/// Points the new project's build.zig.zon at a local checkout of vapor or
+/// reverb, for developing it and an app side by side. Zig requires `.path` to
+/// be relative to the build root.
+fn linkLocal(name: []const u8, project_dir: std.Io.Dir, dir_name: []const u8, local_abs: []const u8) !void {
     const io = main_init.io;
     const project_abs = try std.Io.Dir.cwd().realPathFileAlloc(io, dir_name, allocator);
     defer allocator.free(project_abs);
-    const rel = try std.fs.path.relative(allocator, project_abs, null, project_abs, vapor_abs);
+    const rel = try std.fs.path.relative(allocator, project_abs, null, project_abs, local_abs);
     defer allocator.free(rel);
 
     const zon = try project_dir.readFileAlloc(io, "build.zig.zon", allocator, .limited(64 * 1024));
     defer allocator.free(zon);
 
-    const empty_deps = ".dependencies = .{},";
-    const at = std.mem.indexOf(u8, zon, empty_deps) orelse return error.TemplateMissing;
-    const updated = try std.fmt.allocPrint(allocator, "{s}.dependencies = .{{\n        .vapor = .{{ .path = \"{s}\" }},\n    }},{s}", .{
-        zon[0..at], rel, zon[at + empty_deps.len ..],
+    const at = std.mem.indexOf(u8, zon, empty_dependencies) orelse return error.TemplateMissing;
+    const updated = try std.fmt.allocPrint(allocator, "{s}.dependencies = .{{\n        .{s} = .{{ .path = \"{s}\" }},\n    }},{s}", .{
+        zon[0..at], name, rel, zon[at + empty_dependencies.len ..],
     });
     defer allocator.free(updated);
 
@@ -877,37 +919,77 @@ pub const vapor_ref = "v4.6.0";
 /// `-Dvapor-ref=<tag or commit>`.
 pub const vapor_pin = @import("build_options").vapor_ref orelse vapor_ref;
 
+/// The packages `add` knows, by the name of their repository.
 const Packages = enum {
-    auth,
-    vaporize,
     vapor,
+    vaporize,
+    reverb,
+    @"reverb-auth",
+    @"pg-orm",
+    @"reverb-errors",
+    @"claude-zig",
+
+    fn forServers(package: Packages) bool {
+        return switch (package) {
+            .vapor, .vaporize => false,
+            .reverb, .@"reverb-auth", .@"pg-orm", .@"reverb-errors", .@"claude-zig" => true,
+        };
+    }
+
+    /// What it is called in build.zig.zon, and what you @import.
+    fn importName(package: Packages) []const u8 {
+        return switch (package) {
+            .vapor, .vaporize, .reverb => @tagName(package),
+            .@"reverb-auth" => "reverb_auth",
+            .@"pg-orm" => "pg_orm",
+            .@"reverb-errors" => "reverb_errors",
+            .@"claude-zig" => "claude",
+        };
+    }
+
+    /// Vapor and reverb at the version this metal's templates are written
+    /// against; the others at their newest.
+    fn url(package: Packages) []const u8 {
+        return switch (package) {
+            .vapor => "git+https://github.com/senet-toolbox/vapor#" ++ vapor_pin,
+            .reverb => @import("build_options").reverb_url,
+            inline else => |other| "git+https://github.com/senet-toolbox/" ++ @tagName(other),
+        };
+    }
 };
 
-fn fetchPackage(package: []const u8) !void {
-    const package_tag = std.meta.stringToEnum(Packages, package) orelse {
-        MetalUI.printError("Unknown package", package);
-        print("\n  {s}Available packages:{s} auth, vaporize, vapor\n\n", .{ Ansi.dim, Ansi.reset });
+fn printAvailablePackages() void {
+    print("\n  {s}Available packages:{s}", .{ Ansi.dim, Ansi.reset });
+    for (std.enums.values(Packages)) |package| {
+        if (framework_type == .canopy or package.forServers() == (framework_type == .reverb)) print(" {s}", .{@tagName(package)});
+    }
+    print("\n\n", .{});
+}
+
+fn fetchPackage(name: []const u8) !void {
+    const package = std.meta.stringToEnum(Packages, name) orelse {
+        MetalUI.printError("Unknown package", name);
+        printAvailablePackages();
         return error.PackageNotFound;
     };
 
-    const url = packageUrl(package_tag);
+    MetalUI.printStep("Fetching", name);
 
-    MetalUI.printStep("Fetching", package);
-
-    zigFetchSave(package, url, .inherit) catch {
-        MetalUI.printError("Failed to fetch package", package);
+    zigFetchSave(package.importName(), package.url(), .inherit) catch {
+        MetalUI.printError("Failed to fetch package", name);
         return error.ZigFetchFailed;
     };
 
-    MetalUI.printSuccess("Added", package);
-}
+    MetalUI.printSuccess("Added", name);
 
-fn packageUrl(package_tag: Packages) []const u8 {
-    return switch (package_tag) {
-        .auth => "git+https://github.com/tether-labs/auth",
-        .vaporize => "git+https://github.com/tether-labs/vaporize",
-        .vapor => "git+https://github.com/senet-toolbox/vapor#" ++ vapor_pin,
-    };
+    // build.zig of a new server has reverb already, and a list for the rest.
+    if (package.forServers() and package != .reverb) {
+        const import = package.importName();
+        print("\n  {s}To @import it, add this to build.zig:{s}\n\n", .{ Ansi.dim, Ansi.reset });
+        print("    const {s} = b.dependency(\"{s}\", .{{ .target = target, .optimize = optimize }});\n\n", .{ import, import });
+        print("  {s}and this to its imports:{s}\n\n", .{ Ansi.dim, Ansi.reset });
+        print("    .{{ .name = \"{s}\", .module = {s}.module(\"{s}\") }},\n\n", .{ import, import, import });
+    }
 }
 
 /// Runs `zig fetch --save=<name> <url>`.
@@ -950,6 +1032,8 @@ const RunOptions = struct {
     port: ?u16 = null,
     host: ?[]const u8 = null,
     port_explicit: bool = false,
+    /// The computer a server is built for, such as x86_64-linux-musl.
+    target: ?[]const u8 = null,
     /// Build the app as a Mac program instead of a site.
     mac: bool = false,
     /// `release --mac` signs the app, unless this says not to.
@@ -995,6 +1079,11 @@ fn parseRunOptions(args: []const [:0]const u8) RunOptions {
                     };
                     run_options.port = parsed;
                     run_options.port_explicit = true;
+                    i += 1;
+                }
+            } else if (std.mem.eql(u8, arg, "--target")) {
+                if (i + 1 < args.len) {
+                    run_options.target = args[i + 1];
                     i += 1;
                 }
             } else if (std.mem.eql(u8, arg, "--host")) {
@@ -1123,12 +1212,15 @@ fn parseGenOptions(gen_args: []const [:0]const u8) GenOptions {
 fn runGenCommand(contents: *const Contents, options: GenOptions) !void {
     // Validate the gen type before doing anything visible.
     const gen_type_enum = contents.getGenType(options.gen_type);
-    if (gen_type_enum == .null) {
+    const belongs = framework_type == .canopy or gen_type_enum.forServers() == (framework_type == .reverb);
+    if (gen_type_enum == .null or !belongs) {
         MetalUI.printError("Unknown generation type", options.gen_type);
-        print(
-            "  {s}Available:{s} page, component, card, button, fetch (vapor); crud, crudfull, database (reverb)\n\n",
-            .{ Ansi.dim, Ansi.reset },
-        );
+        print("  {s}Available:{s}", .{ Ansi.dim, Ansi.reset });
+        for (std.enums.values(@TypeOf(gen_type_enum))) |gen_type| {
+            if (gen_type == .null) continue;
+            if (framework_type == .canopy or gen_type.forServers() == (framework_type == .reverb)) print(" {s}", .{@tagName(gen_type)});
+        }
+        print("\n\n", .{});
         return error.UnknownGenType;
     }
 
@@ -1343,6 +1435,37 @@ fn releaseSite(opts: RunOptions) !void {
         return error.CommandFailed;
     };
     MetalUI.printSuccess("Output", "release/");
+}
+
+fn isBackend() bool {
+    return framework_type == .reverb or framework_type == .canopy;
+}
+
+/// A server is ReleaseSafe, as a Mac app is: it still stops at a mistake such
+/// as reading past the end of a list.
+const server_release_command: []const []const u8 = &.{ "zig", "build", "--release=safe" };
+
+/// `metal reverb build` and `release`: the program, in zig-out/bin.
+fn buildServer(opts: RunOptions) !void {
+    var arena: std.heap.ArenaAllocator = .init(allocator);
+    defer arena.deinit();
+    var command: std.ArrayList([]const u8) = .empty;
+    try command.appendSlice(arena.allocator(), if (opts.release) server_release_command else default_build_command);
+    if (opts.target) |target| {
+        try command.append(arena.allocator(), try std.fmt.allocPrint(arena.allocator(), "-Dtarget={s}", .{target}));
+    }
+    MetalUI.printStep("Building", if (opts.release) "the server, release" else "the server, debug");
+    runTimed(command.items, true) catch {
+        MetalUI.printError("Build failed", "see errors above\n");
+        return error.CommandFailed;
+    };
+    MetalUI.printSuccess("Output", "zig-out/bin/");
+}
+
+test "a server's options" {
+    const options = parseRunOptions(&.{ "--target", "x86_64-linux-musl", "-r" });
+    try std.testing.expectEqualStrings("x86_64-linux-musl", options.target.?);
+    try std.testing.expect(options.release);
 }
 
 /// Build the zig project with the appropriate flags.
@@ -1980,16 +2103,20 @@ fn run() !u8 {
         .upgrade => return runUpgradeCommand(),
 
         .update => {
-            const usage = "usage: metal vapor update [version, branch or commit]";
-            if (framework_type != .vapor) {
-                MetalUI.printError("Only vapor can be updated", usage);
-                return ExitCode.usage;
-            }
+            const usage = "usage: metal <vapor or reverb> update [version, branch or commit]";
+            const package: update.Package = switch (framework_type) {
+                .vapor => .vapor,
+                .reverb => .reverb,
+                .canopy, .none => {
+                    MetalUI.printError("Only vapor and reverb can be updated", usage);
+                    return ExitCode.usage;
+                },
+            };
             if (args.len > 4 or (args.len == 4 and (args[3].len == 0 or args[3][0] == '-'))) {
                 MetalUI.printError("Unknown option", usage);
                 return ExitCode.usage;
             }
-            return switch (try update.run(allocator, main_init.io, if (args.len == 4) args[3] else null)) {
+            return switch (try update.run(allocator, main_init.io, package, if (args.len == 4) args[3] else null)) {
                 .ok => ExitCode.ok,
                 .usage => ExitCode.usage,
                 .failure => ExitCode.failure,
@@ -2008,28 +2135,32 @@ fn run() !u8 {
                 return ExitCode.failure;
             };
             clearScreen();
-            var vapor_path: ?[]const u8 = null;
+            var local_path: ?[]const u8 = null;
+            const path_option = if (framework_type == .reverb) "--reverb-path" else "--vapor-path";
             var i: usize = 4;
             while (i < args.len) : (i += 1) {
-                if (std.mem.eql(u8, args[i], "--vapor-path")) {
+                if (std.mem.eql(u8, args[i], path_option)) {
                     i += 1;
                     if (i >= args.len) {
-                        MetalUI.printError("Missing value", "usage: metal vapor create <name> --vapor-path <dir>");
+                        MetalUI.printError("Missing value", if (framework_type == .reverb)
+                            "usage: metal reverb create <name> --reverb-path <dir>"
+                        else
+                            "usage: metal vapor create <name> --vapor-path <dir>");
                         return ExitCode.usage;
                     }
-                    vapor_path = args[i];
+                    local_path = args[i];
                 } else {
                     MetalUI.printError("Unknown option", args[i]);
                     return ExitCode.usage;
                 }
             }
-            return runCreateCommand(args[3], vapor_path);
+            return runCreateCommand(args[3], local_path);
         },
 
         .add => {
             if (args.len < 4) {
                 MetalUI.printError("Missing package name", "usage: metal <framework> add <package>");
-                print("  {s}Available:{s} auth, vaporize, vapor\n\n", .{ Ansi.dim, Ansi.reset });
+                printAvailablePackages();
                 return ExitCode.usage;
             }
             // fetchPackage prints its own diagnosis for both failure modes.
@@ -2117,14 +2248,13 @@ fn run() !u8 {
             // metal.zon `.run_command`, or else the one executable `zig
             // build` installed. It binds no port itself, so there is no
             // probing and no dev HTTP server.
-            if (framework_type == .reverb or framework_type == .canopy) {
-                // The app binds its own port; this one is only displayed.
-                const display_port: u16 = blk: {
-                    if (run_options.port) |p| break :blk p;
-                    if (loaded_cfg) |lc| {
-                        if (lc.config.port) |p| break :blk p;
-                    }
-                    break :blk 8080;
+            if (isBackend()) {
+                // The app binds its own port. It is told which one in PORT, as
+                // hosts do; an app that does not read that keeps its own.
+                const wanted_port: ?u16 = run_options.port orelse if (loaded_cfg) |lc| lc.config.port else null;
+                const display_port: u16 = wanted_port orelse blk: {
+                    const text = main_init.environ_map.get("PORT") orelse break :blk 8080;
+                    break :blk std.fmt.parseInt(u16, text, 10) catch 8080;
                 };
                 MetalUI.printServerBanner(framework, display_port, run_options);
 
@@ -2136,7 +2266,9 @@ fn run() !u8 {
                     .process_environ = main_init.minimal.environ,
                     .start_websocket_server = false,
                     .notify_websocket = null,
-                    .make_command = (if (loaded_cfg) |lc| lc.config.build_command else null) orelse default_build_command,
+                    .server_port = wanted_port,
+                    .make_command = (if (loaded_cfg) |lc| lc.config.build_command else null) orelse
+                        if (run_options.release) server_release_command else default_build_command,
                     .run_after_build = if (loaded_cfg) |lc| lc.config.run_command else null,
                     .run_installed_exe = true,
                 }) catch |err| {
@@ -2263,7 +2395,9 @@ fn run() !u8 {
 
             // This is the one that matters most: `metal vapor build && deploy`
             // must not deploy a build that failed.
-            if (command == .release and framework_type == .vapor) {
+            if (isBackend()) {
+                buildServer(run_options) catch return ExitCode.failure;
+            } else if (command == .release) {
                 releaseSite(run_options) catch return ExitCode.failure;
             } else {
                 runBuild(run_options) catch return ExitCode.failure;

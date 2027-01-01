@@ -51,6 +51,16 @@ run`.
    git+https://github.com/senet-toolbox/vapor#<ref>`, then point at
    `zig build migrate` for majors). Discuss with the user first.
 
+### Reverb apps (2027-01-01, branch `reverb-apps`, not released)
+
+Before this, `metal reverb create` wrote a vapor app, and `gen crud`,
+`crudfull` and `database` wrote code for packages that do not exist. Now
+`src/templates/reverb/` has the server that `create` writes and, in `gen/`, what
+`gen` writes. `src/templates/reverb/tests.zig` runs all of it with real requests
+in `zig build test`, against the reverb in metal's own `build.zig.zon`, which is
+also the one new servers get (`reverb_url`). The template links libc: without
+it, a server does not compile for Linux.
+
 ### Done (2026-11-02): metal 2.1.0, `metal reverb run` starts the server
 
 Before 2.1.0 the reverb/canopy branch of `run` only rebuilt (`run_after_build

@@ -231,9 +231,10 @@ pub fn printHelp() void {
     printGenItem("fetch", "Component that loads data over HTTP");
 
     std.debug.print("\n  {s}Backend Generators:{s}\n", .{ Ansi.bright_magenta, Ansi.reset });
-    printGenItem("crud", "CRUD handler skeleton");
-    printGenItem("crudfull", "Full CRUD with database calls");
-    printGenItem("database", "Database client setup");
+    printGenItem("handler", "Routes that read and answer JSON");
+    printGenItem("crud", "List, add, change and delete, over JSON");
+    printGenItem("middleware", "Runs before a route");
+    printGenItem("websocket", "Sends and gets messages");
     std.debug.print("\n", .{});
 
     // Options
@@ -321,13 +322,13 @@ pub fn printFrameworkHelp(framework: []const u8) void {
 
     printSectionHeader("COMMANDS");
     printCommandItem("create <name>", "Create a new project", "📦");
-    printCommandItem("init", "Scaffold into the current directory", "📂");
-    printCommandItem("run [opts]", "Start dev server with hot reload", "▶️ ");
+    printCommandItem("run [opts]", if (is_reverb) "Start the server, and again after each change" else "Start dev server with hot reload", "▶️ ");
     printCommandItem("build [opts]", "Build the project", "🔨");
-    printCommandItem("release", "Build the site to deploy", "🚀");
+    printCommandItem("release", if (is_reverb) "Build the server to deploy" else "Build the site to deploy", "🚀");
     printCommandItem("gen <type> <name>", "Generate a file from a template", "⚡");
     printCommandItem("add <package>", "Add a dependency", "➕");
     if (is_vapor) printCommandItem("update [version]", "Move the app to a newer vapor", "🔄");
+    if (is_reverb) printCommandItem("update [version]", "Move the server to a newer reverb", "🔄");
     printCommandItem("doctor", "Check tooling (zig, wasm-opt, brotli...)", "🩺");
     printCommandItem("clean", "Remove zig-out and .zig-cache", "🧹");
     printCommandItem("help", "Show this help message", "❓");
@@ -344,22 +345,30 @@ pub fn printFrameworkHelp(framework: []const u8) void {
     }
     if (is_reverb or is_canopy) {
         std.debug.print("\n  {s}Backend:{s}\n", .{ Ansi.bright_magenta, Ansi.reset });
-        printGenItem("crud", "CRUD handler skeleton");
-        printGenItem("crudfull", "Full CRUD with database calls");
-        printGenItem("database", "Database client setup");
+        printGenItem("handler", "Routes that read and answer JSON");
+        printGenItem("crud", "List, add, change and delete, over JSON");
+        printGenItem("middleware", "Runs before a route");
+        printGenItem("websocket", "Sends and gets messages");
     }
     std.debug.print("\n", .{});
 
     printSectionHeader("RUN OPTIONS");
     printOptionItem("-r, --release", "Build in release mode");
-    printOptionItem("-s, --static", "Serve from static/ tree");
-    printOptionItem("-g, --generate", "Run -Dgenerate=true");
-    printOptionItem("--ssg", "Static site generation mode");
+    if (!is_reverb) {
+        printOptionItem("-s, --static", "Serve from static/ tree");
+        printOptionItem("-g, --generate", "Run -Dgenerate=true");
+        printOptionItem("--ssg", "Static site generation mode");
+    }
     printOptionItem("--open", "Open the browser on start");
     if (is_vapor) printOptionItem("--mac", "Run as a Mac app, in a window (experimental)");
     if (is_vapor) printOptionItem("--no-sign", "release --mac: an app for this Mac only");
-    printOptionItem("--port <n>", "Override the dev server port (default 5173)");
-    printOptionItem("--host <addr>", "Override the dev server host");
+    if (is_reverb) {
+        printOptionItem("--port <n>", "Given to the server as PORT (default 8080)");
+        printOptionItem("--target <name>", "build, release: for another computer, like x86_64-linux-musl");
+    } else {
+        printOptionItem("--port <n>", "Override the dev server port (default 5173)");
+        printOptionItem("--host <addr>", "Override the dev server host");
+    }
     std.debug.print("\n", .{});
 
     printSectionHeader("EXAMPLES");
@@ -580,7 +589,7 @@ pub fn printCreateStep(step: usize, total: usize, message: []const u8, icon: []c
     });
 }
 
-pub fn printCreateSuccess(project_name: []const u8) void {
+pub fn printCreateSuccess(project_name: []const u8, framework: []const u8) void {
     std.debug.print("\n", .{});
 
     // Top border
@@ -617,35 +626,9 @@ pub fn printCreateSuccess(project_name: []const u8) void {
         Ansi.reset,
     });
 
-    // cd command - build the line with proper padding
-    var cd_buf: [64]u8 = undefined;
-    const cd_cmd = std.fmt.bufPrint(&cd_buf, "cd {s}", .{project_name}) catch "cd <project>";
-
-    std.debug.print("    {s}│{s}    {s}1.{s} {s}{s}{s}", .{
-        Ansi.bright_green,
-        Ansi.reset,
-        Ansi.bright_cyan,
-        Ansi.reset,
-        Ansi.bright_yellow,
-        cd_cmd,
-        Ansi.reset,
-    });
-    // Pad to 45 chars: "    1. " = 7 chars, so need 45 - 7 - cd_cmd.len spaces
-    const cd_padding = 45 - 7 - cd_cmd.len;
-    for (0..cd_padding) |_| std.debug.print(" ", .{});
-    std.debug.print("{s}│{s}\n", .{ Ansi.bright_green, Ansi.reset });
-
-    // run command
-    std.debug.print("    {s}│{s}    {s}2.{s} {s}metal vapor run{s}                       {s}│{s}\n", .{
-        Ansi.bright_green,
-        Ansi.reset,
-        Ansi.bright_cyan,
-        Ansi.reset,
-        Ansi.bright_yellow,
-        Ansi.reset,
-        Ansi.bright_green,
-        Ansi.reset,
-    });
+    printNextStep("1. ", "cd ", project_name);
+    var run_buf: [32]u8 = undefined;
+    printNextStep("2. ", "metal ", std.fmt.bufPrint(&run_buf, "{s} run", .{framework}) catch framework);
 
     // Empty line
     std.debug.print("    {s}│{s}                                             {s}│{s}\n", .{
@@ -661,6 +644,25 @@ pub fn printCreateSuccess(project_name: []const u8) void {
     // Happy coding message
     std.debug.print("    {s}Happy coding! 🚀{s}\n\n", .{ Ansi.dim, Ansi.reset });
 }
+
+/// A line in the box of `printCreateSuccess`. A long one goes past its edge.
+fn printNextStep(number: []const u8, command: []const u8, argument: []const u8) void {
+    std.debug.print("    {s}│{s}    {s}{s}{s}{s}{s}{s}{s}", .{
+        Ansi.bright_green,
+        Ansi.reset,
+        Ansi.bright_cyan,
+        number,
+        Ansi.reset,
+        Ansi.bright_yellow,
+        command,
+        argument,
+        Ansi.reset,
+    });
+    const width = 45 - 4;
+    for (0..width -| (number.len + command.len + argument.len)) |_| std.debug.print(" ", .{});
+    std.debug.print("{s}│{s}\n", .{ Ansi.bright_green, Ansi.reset });
+}
+
 pub fn printZigNotFound() void {
     std.debug.print("{s}", .{Ansi.clear_screen});
 
@@ -691,7 +693,7 @@ pub fn printZigNotFound() void {
     std.debug.print("┤{s}\n", .{Ansi.reset});
 
     // Message
-    std.debug.print("  {s}│{s}  0.15.2 Zig compiler is required to use Metal.   {s}│{s}\n", .{
+    std.debug.print("  {s}│{s}  Zig 0.17 is required to use Metal.              {s}│{s}\n", .{
         Ansi.bright_red,
         Ansi.reset,
         Ansi.bright_red,

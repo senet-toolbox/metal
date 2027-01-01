@@ -134,3 +134,40 @@ jobs:
           sed -i 's|^\(\s*\)@import("routes/Page.zig").init();|&\n\1@import("routes/About.zig").init();\n\1@import("routes/Showcase.zig").init();|' src/main.zig
           grep -q 'routes/Showcase.zig' src/main.zig
           zig build
+
+  # A server, from nothing, with the reverb that metal pins.
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+
+      - name: Build metal
+        run: zig build
+
+      - name: Create, test and generate
+        run: |
+          metal=$PWD/zig-out/bin/metal
+          mkdir scratch && cd scratch
+          $metal reverb create my-server
+          cd my-server
+          zig build test
+          $metal reverb gen handler Hello
+          $metal reverb gen crud Todos
+          $metal reverb gen middleware Auth
+          $metal reverb gen websocket Echo
+          sed -i 's|^    try server.get("/", hello, &.{});|&\n    try @import("handlers/Hello.zig").addRoutes(server);\n    try @import("handlers/Todos.zig").addRoutes(server);\n    try @import("handlers/Echo.zig").setUp(server);\n    try server.get("/account", hello, \&.{@import("middleware/Auth.zig").check});|' src/main.zig
+          grep -q 'middleware/Auth.zig' src/main.zig
+          $metal reverb release
+
+      - name: It answers
+        working-directory: scratch/my-server
+        run: |
+          PORT=3977 zig-out/bin/my_server &
+          for i in $(seq 1 20); do curl -fs localhost:3977/hello && break; sleep 0.5; done
+          curl -fs localhost:3977/todos
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:3977/account)" = 401
+          kill -TERM %1
+          wait %1

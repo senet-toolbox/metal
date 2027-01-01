@@ -1,4 +1,5 @@
-//! `metal vapor update`: moves the app in this folder to another vapor.
+//! `metal vapor update` and `metal reverb update`: move the app in this folder
+//! to another version of what it is built on.
 //!
 //! `zig fetch --save` does the work and writes build.zig.zon. What it cannot
 //! say is which version to fetch: that is read from what the app has now.
@@ -9,24 +10,35 @@ const MetalUI = @import("metal_ui.zig");
 const Ansi = MetalUI.Ansi;
 const Allocator = std.mem.Allocator;
 
-const repository = "https://github.com/senet-toolbox/vapor";
+pub const Package = enum {
+    vapor,
+    reverb,
+
+    fn repository(package: Package) []const u8 {
+        return switch (package) {
+            inline else => |one| "https://github.com/senet-toolbox/" ++ @tagName(one),
+        };
+    }
+};
+
 const zon_path = "build.zig.zon";
 
 pub const Result = enum { ok, usage, failure };
 
 /// Moves the app to `wanted`: a version, branch or commit. Without one it goes
 /// on with what the app follows, a branch or the releases.
-pub fn run(gpa: Allocator, io: std.Io, wanted: ?[]const u8) !Result {
+pub fn run(gpa: Allocator, io: std.Io, package: Package, wanted: ?[]const u8) !Result {
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
+    const name = @tagName(package);
 
-    const now = dependency(arena, io) catch |err| {
+    const now = dependency(arena, io, name) catch |err| {
         switch (err) {
             error.FileNotFound => MetalUI.printError("No build.zig.zon here", "run this in the app's folder"),
-            error.NoVapor => {
-                MetalUI.printError("No vapor in build.zig.zon", "nothing to update");
-                hint("Add it with:", "metal vapor add vapor");
+            error.NotFound => {
+                MetalUI.printError(try std.fmt.allocPrint(arena, "No {s} in build.zig.zon", .{name}), "nothing to update");
+                hint("Add it with:", try std.fmt.allocPrint(arena, "metal {s} add {s}", .{ name, name }));
             },
             else => |other| return other,
         }
@@ -35,26 +47,26 @@ pub fn run(gpa: Allocator, io: std.Io, wanted: ?[]const u8) !Result {
     const url = switch (now) {
         .url => |url| url,
         .path => |path| {
-            MetalUI.printError("This app uses a local vapor", path);
+            MetalUI.printError(try std.fmt.allocPrint(arena, "This app uses a local {s}", .{name}), path);
             hint("Update it there:", "git pull");
             return .failure;
         },
     };
     const from: Pin = .of(url);
 
-    const target = if (wanted) |name| try refName(arena, name) else switch (from.follows) {
+    const target = if (wanted) |ref| try refName(arena, ref) else switch (from.follows) {
         .branch => |branch| branch,
         .release => |version| newest: {
-            MetalUI.printStep("Checking", "vapor's newest version");
-            const tags = output(arena, io, &.{ "git", "ls-remote", "--tags", "--refs", repository }) catch null;
+            MetalUI.printStep("Checking", try std.fmt.allocPrint(arena, "{s}'s newest version", .{name}));
+            const tags = output(arena, io, &.{ "git", "ls-remote", "--tags", "--refs", package.repository() }) catch null;
             const found = newestTag(tags orelse "") orelse {
-                MetalUI.printError("Update failed", "could not read vapor's versions (is git installed and github.com reachable?)");
+                MetalUI.printError("Update failed", "could not read the versions (is git installed and github.com reachable?)");
                 return .failure;
             };
             // The app may be on one that is not out yet.
             const order = version.order(found);
             if (order != .lt) {
-                MetalUI.printSuccess("Up to date", try std.fmt.allocPrint(arena, "vapor {f}", .{version}));
+                MetalUI.printSuccess("Up to date", try std.fmt.allocPrint(arena, "{s} {f}", .{ name, version }));
                 std.debug.print("\n", .{});
                 return .ok;
             }
@@ -62,15 +74,20 @@ pub fn run(gpa: Allocator, io: std.Io, wanted: ?[]const u8) !Result {
         },
         // It could be on any branch, so where "newer" is cannot be known.
         .nothing => {
-            MetalUI.printError("This app is fixed to one commit of vapor", from.short());
-            hint("Say what to move to, a version, branch or commit:", "metal vapor update main");
+            MetalUI.printError(try std.fmt.allocPrint(arena, "This app is fixed to one commit of {s}", .{name}), from.short());
+            hint("Say what to move to, a version, branch or commit:", try std.fmt.allocPrint(arena, "metal {s} update main", .{name}));
             return .usage;
         },
     };
 
-    MetalUI.printStep("Fetching", try std.fmt.allocPrint(arena, "vapor {s}", .{target}));
+    MetalUI.printStep("Fetching", try std.fmt.allocPrint(arena, "{s} {s}", .{ name, target }));
     const fetched = try std.process.run(arena, io, .{
-        .argv = &.{ "zig", "fetch", "--save=vapor", try std.fmt.allocPrint(arena, "git+{s}#{s}", .{ repository, target }) },
+        .argv = &.{
+            "zig",
+            "fetch",
+            try std.fmt.allocPrint(arena, "--save={s}", .{name}),
+            try std.fmt.allocPrint(arena, "git+{s}#{s}", .{ package.repository(), target }),
+        },
     });
     if (fetched.term != .exited or fetched.term.exited != 0) {
         MetalUI.printError("Update failed", "build.zig.zon was not changed");
@@ -78,15 +95,15 @@ pub fn run(gpa: Allocator, io: std.Io, wanted: ?[]const u8) !Result {
         return .failure;
     }
 
-    const to: Pin = switch (try dependency(arena, io)) {
+    const to: Pin = switch (try dependency(arena, io, name)) {
         .url => |new| .of(new),
         .path => unreachable,
     };
     if (from.isSame(to)) {
-        MetalUI.printSuccess("Up to date", try std.fmt.allocPrint(arena, "vapor {f}", .{to}));
+        MetalUI.printSuccess("Up to date", try std.fmt.allocPrint(arena, "{s} {f}", .{ name, to }));
     } else {
-        MetalUI.printSuccess("Updated", try std.fmt.allocPrint(arena, "vapor {f} → {f}", .{ from, to }));
-        if (from.major()) |old| if (to.major()) |new| if (new > old) {
+        MetalUI.printSuccess("Updated", try std.fmt.allocPrint(arena, "{s} {f} → {f}", .{ name, from, to }));
+        if (package == .vapor) if (from.major()) |old| if (to.major()) |new| if (new > old) {
             hint("A new major version needs changes in your app, listed in:", "https://github.com/senet-toolbox/vapor/blob/main/CHANGELOG.md");
             if (new >= 4 and old < 4) hint("Vapor 4 needs", "Zig 0.17.0");
         };
@@ -129,7 +146,7 @@ fn newestTag(list: []const u8) ?std.SemanticVersion {
     return newest;
 }
 
-/// Which vapor a URL in build.zig.zon names.
+/// Which version a URL in build.zig.zon names.
 const Pin = struct {
     /// Empty when the URL names only a tag.
     commit: []const u8 = "",
@@ -195,14 +212,14 @@ const Pin = struct {
 
 const Dependency = union(enum) { url: []const u8, path: []const u8 };
 
-/// The app's entry for vapor.
-fn dependency(arena: Allocator, io: std.Io) !Dependency {
+/// The app's entry for `name`.
+fn dependency(arena: Allocator, io: std.Io, name: []const u8) !Dependency {
     const source = try std.Io.Dir.cwd().readFileAllocOptions(io, zon_path, arena, .limited(1 << 20), .of(u8), 0);
-    return find(arena, source);
+    return find(arena, source, name);
 }
 
-/// Finds `.vapor = .{ .url = "..." }` in a build.zig.zon.
-fn find(arena: Allocator, source: [:0]const u8) !Dependency {
+/// Finds `.vapor = .{ .url = "..." }` in a build.zig.zon, for the name "vapor".
+fn find(arena: Allocator, source: [:0]const u8, wanted: []const u8) !Dependency {
     var tokens: std.zig.Tokenizer = .init(source);
     // The last four, the newest at the end.
     var last: [4]std.zig.Token = @splat(.{ .tag = .invalid, .loc = .{ .start = 0, .end = 0 } });
@@ -210,7 +227,7 @@ fn find(arena: Allocator, source: [:0]const u8) !Dependency {
     var inside: ?usize = null;
     while (true) {
         const token = tokens.next();
-        if (token.tag == .eof) return error.NoVapor;
+        if (token.tag == .eof) return error.NotFound;
         std.mem.copyForwards(std.zig.Token, last[0..3], last[1..4]);
         last[3] = token;
         const name = source[last[1].loc.start..last[1].loc.end];
@@ -219,10 +236,10 @@ fn find(arena: Allocator, source: [:0]const u8) !Dependency {
                 depth += 1;
                 // `vapor`, `=`, `.`, `{`
                 const key = source[last[0].loc.start..last[0].loc.end];
-                if (inside == null and last[0].tag == .identifier and last[1].tag == .equal and std.mem.eql(u8, key, "vapor")) inside = depth;
+                if (inside == null and last[0].tag == .identifier and last[1].tag == .equal and std.mem.eql(u8, key, wanted)) inside = depth;
             },
             .r_brace => {
-                if (inside == depth) return error.NoVapor;
+                if (inside == depth) return error.NotFound;
                 depth -|= 1;
             },
             // `url`, `=`, `"..."`
@@ -254,10 +271,11 @@ test find {
         \\    },
         \\}
     ;
-    try std.testing.expectEqualStrings("https://example.com/vapor", (try find(arena, app)).url);
-    try std.testing.expectEqualStrings("../vapor", (try find(arena, ".{ .dependencies = .{ .vapor = .{ .path = \"../vapor\" } } }")).path);
-    try std.testing.expectError(error.NoVapor, find(arena, ".{ .name = .vapor, .dependencies = .{ .other = .{ .url = \"a\" } } }"));
-    try std.testing.expectError(error.NoVapor, find(arena, ".{ .dependencies = .{ .vapor = .{}, .other = .{ .url = \"a\" } } }"));
+    try std.testing.expectEqualStrings("https://example.com/vapor", (try find(arena, app, "vapor")).url);
+    try std.testing.expectEqualStrings("https://example.com/other", (try find(arena, app, "other")).url);
+    try std.testing.expectEqualStrings("../vapor", (try find(arena, ".{ .dependencies = .{ .vapor = .{ .path = \"../vapor\" } } }", "vapor")).path);
+    try std.testing.expectError(error.NotFound, find(arena, ".{ .name = .vapor, .dependencies = .{ .other = .{ .url = \"a\" } } }", "vapor"));
+    try std.testing.expectError(error.NotFound, find(arena, ".{ .dependencies = .{ .vapor = .{}, .other = .{ .url = \"a\" } } }", "vapor"));
 }
 
 test "a URL says which vapor an app follows" {

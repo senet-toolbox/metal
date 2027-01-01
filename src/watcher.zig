@@ -39,6 +39,8 @@ pub const Config = struct {
     /// installed into `zig-out/bin`, the same way. A backend's server is
     /// that executable, so `metal reverb run` needs no configuration.
     run_installed_exe: bool = false,
+    /// Given to the server in the PORT variable, as hosts do.
+    server_port: ?u16 = null,
     /// Where `run_installed_exe` looks.
     installed_exe_dir: []const u8 = "zig-out/bin",
     /// The app is a Mac window and not a server. It stays open until the next
@@ -279,15 +281,20 @@ const WatchContext = struct {
     /// Starts the app's own server. A failure is reported and the watcher
     /// carries on, so the next save can fix whatever stopped it.
     fn spawnServer(self: *WatchContext, argv: []const []const u8) void {
-        // A window that reopens after a save must not take the keyboard from
-        // the editor; vapor's `run` reads this.
+        const in_background = self.config.mac_window and self.started_before;
         var environ_map: ?std.process.Environ.Map = null;
         defer if (environ_map) |*map| map.deinit();
-        if (self.config.mac_window and self.started_before) {
-            if (self.config.process_environ.createMap(self.allocator)) |map| {
-                environ_map = map;
-                environ_map.?.put("VAPOR_BACKGROUND", "1") catch {};
-            } else |_| {}
+        if (in_background or self.config.server_port != null) {
+            environ_map = self.config.process_environ.createMap(self.allocator) catch null;
+        }
+        if (environ_map) |*map| {
+            // A window that reopens after a save must not take the keyboard
+            // from the editor; vapor's `run` reads this.
+            if (in_background) map.put("VAPOR_BACKGROUND", "1") catch {};
+            if (self.config.server_port) |port| {
+                var text: [5]u8 = undefined;
+                map.put("PORT", std.fmt.bufPrint(&text, "{d}", .{port}) catch unreachable) catch {};
+            }
         }
         self.started_before = true;
 
