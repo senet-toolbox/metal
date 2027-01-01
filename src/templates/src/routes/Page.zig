@@ -18,13 +18,13 @@ fn increment() void {
 }
 
 // No state management
-var font_color: Vapor.Types.Color = .black;
+var font_color: Vapor.Types.Color = .palette(.text);
 var is_hovered: bool = false;
 
 // Change font color on hover
 fn changeFontColor(_: *Vapor.Event) void {
     is_hovered = !is_hovered;
-    font_color = if (is_hovered) .vapor_blue else .black;
+    font_color = if (is_hovered) .vapor_blue else .palette(.text);
 }
 
 fn render() void {
@@ -33,7 +33,7 @@ fn render() void {
     Center().size(.full).direction(.column).items(.{
         Text("Vapor")
             .fontFamily("Bruno Ace")
-            .inlineStyle("-webkit-text-stroke: 12px black;", .{})
+            .inlineStyle("-webkit-text-stroke: 12px rgb(var(--text));", .{})
             .shadow(.dropShadow(12, 12, 0, 0, .rgba(255, 0, 255, 0.7)))
             .duration(100)
             .transform(if (is_hovered) .directionScale(.up, 32, 1.1) else null)
@@ -53,7 +53,7 @@ fn render() void {
                 .hw(.px(36), .px(120))
                 .children({
                 Text("Increment")
-                    .inlineStyle("-webkit-text-stroke: 8px black;", .{})
+                    .inlineStyle("-webkit-text-stroke: 8px rgb(var(--text));", .{})
                     .fontFamily("Bruno Ace")
                     .fontSize(16).end();
             });
