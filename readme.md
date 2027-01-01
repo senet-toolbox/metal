@@ -102,9 +102,9 @@ metal <framework> <command> [options]
 Both are also valid without a framework: `metal doctor`, `metal clean`,
 `metal upgrade`, `metal version`, `metal help`.
 
-Packages `metal vapor add` knows: `vapor`, `vaporize`. `metal reverb add` knows
-`reverb`, `reverb-auth`, `pg-orm`, `reverb-errors` and `claude-zig`, and prints
-the two lines that your build.zig needs for it.
+Packages `metal vapor add` knows: `vapor`, `vaporize`, `opaque-ui`. `metal reverb
+add` knows `reverb`, `reverb-auth`, `pg-orm`, `reverb-errors` and `claude-zig`,
+and prints the two lines that your build.zig needs for it.
 
 `metal vapor update`, in an app's folder, moves it to vapor's newest version; an
 app that follows a branch gets that branch's newest commit. To move to a
@@ -352,7 +352,8 @@ cd .. && metal reverb create server && cd server && zig build test && metal reve
 
 ## Releasing
 
-1. Tag a vapor release and set `vapor_ref` in `src/main.zig` to that tag.
+1. Tag a vapor release and set `vapor_ref` in `src/main.zig` to that tag, and
+   `opaque_ref` to the opaque-ui that is on it.
    `"main"` is a development placeholder, and the release workflow refuses it.
    New servers get the reverb in `build.zig.zon`. To move that, run
    `zig fetch --save=reverb "git+https://github.com/senet-toolbox/reverb?ref=main#<commit>"`:

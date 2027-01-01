@@ -919,10 +919,14 @@ pub const vapor_ref = "v4.6.0";
 /// `-Dvapor-ref=<tag or commit>`.
 pub const vapor_pin = @import("build_options").vapor_ref orelse vapor_ref;
 
+/// The component library that goes with `vapor_ref`; move them together.
+const opaque_ref = "v0.1.30";
+
 /// The packages `add` knows, by the name of their repository.
 const Packages = enum {
     vapor,
     vaporize,
+    @"opaque-ui",
     reverb,
     @"reverb-auth",
     @"pg-orm",
@@ -931,7 +935,7 @@ const Packages = enum {
 
     fn forServers(package: Packages) bool {
         return switch (package) {
-            .vapor, .vaporize => false,
+            .vapor, .vaporize, .@"opaque-ui" => false,
             .reverb, .@"reverb-auth", .@"pg-orm", .@"reverb-errors", .@"claude-zig" => true,
         };
     }
@@ -940,6 +944,7 @@ const Packages = enum {
     fn importName(package: Packages) []const u8 {
         return switch (package) {
             .vapor, .vaporize, .reverb => @tagName(package),
+            .@"opaque-ui" => "opaque_ui",
             .@"reverb-auth" => "reverb_auth",
             .@"pg-orm" => "pg_orm",
             .@"reverb-errors" => "reverb_errors",
@@ -947,12 +952,13 @@ const Packages = enum {
         };
     }
 
-    /// Vapor and reverb at the version this metal's templates are written
-    /// against; the others at their newest.
+    /// Vapor, reverb and opaque-ui at the version this metal is made for; the
+    /// others at their newest.
     fn url(package: Packages) []const u8 {
         return switch (package) {
             .vapor => "git+https://github.com/senet-toolbox/vapor#" ++ vapor_pin,
             .reverb => @import("build_options").reverb_url,
+            .@"opaque-ui" => "git+https://github.com/senet-toolbox/opaque#" ++ opaque_ref,
             inline else => |other| "git+https://github.com/senet-toolbox/" ++ @tagName(other),
         };
     }
