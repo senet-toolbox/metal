@@ -3,10 +3,11 @@
 This file exists so a fresh session starts informed instead of re-deriving.
 **Start with "Current task" below**; the rest is durable background.
 
-## Current task (2026-12-31): release metal 3.4.0, new apps on vapor 4.6.0
+## Current task (2027-01-01): release metal 3.5.0, new apps on vapor 4.7.0
 
-Both need Zig 0.17. `vapor_ref` is `v4.6.0` and `build.zig.zon` is **3.4.0**.
-Vapor's tag has to be on GitHub first; ask before pushing metal's `v3.4.0`.
+Both need Zig 0.17. `vapor_ref` is `v4.7.0` and `build.zig.zon` is **3.5.0**.
+Vapor's tag and the examples' `examples_ref` have to be on GitHub first; ask
+before pushing metal's `v3.5.0`.
 The last metal for Zig 0.16 is 2.2.1.
 
 `src/build_progress.zig` (since 3.3.0) is the line every build

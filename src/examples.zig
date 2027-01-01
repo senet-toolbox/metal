@@ -10,7 +10,7 @@ const Io = std.Io;
 
 /// The version new projects get: a commit or tag of the examples, whose apps
 /// are built and tested there. Move it with `vapor_ref` in main.zig.
-pub const examples_ref = "main";
+pub const examples_ref = "013356d17d00aa6cd2afc7b7fee60ccf6e21dd9c";
 
 /// Where the examples are. METAL_EXAMPLES, a .tar.gz at any URL curl takes,
 /// file:// included, is for trying them before they are pushed.
